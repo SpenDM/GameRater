@@ -25,6 +25,7 @@ from create_game_log_all_played_lists import (
     fetch_backloggd_list,
     fetch_release_years_and_update,
     fetch_covers_and_render,
+    is_excluded,
 )
 
 if hasattr(sys.stdout, 'reconfigure'):
@@ -38,6 +39,8 @@ def merge_master_list_into_games(games: list[dict], list_entries: list[dict]) ->
     existing = {g['title'].lower() for g in games}
     added = 0
     for entry in list_entries:
+        if is_excluded(entry['title']):
+            continue
         if entry['title'].lower() not in existing:
             games.append({
                 'title': entry['title'],

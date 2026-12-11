@@ -214,9 +214,53 @@
     }
 
     /* ── Game row ── */
+    /* ── Same-year-only toggle (List view filter bar) ── */
+    .year-only-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-left: auto;
+      cursor: pointer;
+      user-select: none;
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--text-dim);
+    }
+    .year-only-toggle input { position: absolute; opacity: 0; width: 0; height: 0; }
+    .year-only-switch {
+      position: relative;
+      width: 30px;
+      height: 17px;
+      border-radius: 99px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      transition: background 0.15s ease, border-color 0.15s ease;
+      flex-shrink: 0;
+    }
+    .year-only-switch::after {
+      content: '';
+      position: absolute;
+      top: 2px; left: 2px;
+      width: 11px; height: 11px;
+      border-radius: 50%;
+      background: var(--text-dim);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .year-only-toggle input:checked + .year-only-switch {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .year-only-toggle input:checked + .year-only-switch::after {
+      transform: translateX(13px);
+      background: #0f0f13;
+    }
+    .year-only-toggle input:focus-visible + .year-only-switch { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .year-only-toggle:hover .year-only-text,
+    .year-only-toggle input:checked ~ .year-only-text { color: var(--text); }
+
     .game-row {
       display: grid;
-      grid-template-columns: 60px 1fr auto;
+      grid-template-columns: 44px 60px 1fr auto;
       background: var(--surface);
       transition: background 0.15s ease;
       position: relative;
@@ -231,6 +275,17 @@
       width: 3px;
       background: var(--row-accent);
       opacity: 0.7;
+    }
+
+    .game-rank {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Syne', sans-serif;
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--text-dim);
+      font-variant-numeric: tabular-nums;
     }
 
     .game-row.clickable { cursor: pointer; }

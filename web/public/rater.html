@@ -40,6 +40,11 @@
     <button class="filter-btn" onclick="setFilter('mixed', this)">Mixed</button>
     <button class="filter-btn" onclick="setFilter('lame', this)">Lame</button>
     <button class="filter-btn" onclick="setFilter('unrated', this)">Unrated</button>
+    <label class="year-only-toggle" title="Only show games released in the selected year">
+      <input type="checkbox" id="same-year-only" onchange="setSameYearOnly(this.checked)" />
+      <span class="year-only-switch"></span>
+      <span class="year-only-text">Same-year releases only</span>
+    </label>
   </div>
 </div>
 

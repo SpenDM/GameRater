@@ -46,6 +46,15 @@ RATING_COLORS = {
 
 BACKLOGGD_FOLDER_URL = 'https://backloggd.com/u/smorrs/lists/folder/games-played-by-year/'
 
+# Titles a scrape must never add (and that get purged if already present).
+# Keep in sync with EXCLUDED_TITLES in web/public/js/rater.js.
+EXCLUDED_TITLES = ['Big Hops Together']
+_EXCLUDED_KEYS = {t.strip().lower() for t in EXCLUDED_TITLES}
+
+
+def is_excluded(title: str) -> bool:
+    return (title or '').strip().lower() in _EXCLUDED_KEYS
+
 GOTY_CATEGORIES = [
     {'key': 'goty',            'label': 'Game of the Year'},
     {'key': 'puzzle_strategy', 'label': 'Puzzle/Strategy'},
@@ -473,6 +482,8 @@ def merge_list_into_games(games: list[dict], list_entries: list[dict], year: int
     by_title = {g['title'].lower(): g for g in games}
     added = 0
     for entry in list_entries:
+        if is_excluded(entry['title']):
+            continue
         key = entry['title'].lower()
         existing = by_title.get(key)
         if existing is None:

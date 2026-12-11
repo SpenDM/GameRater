@@ -38,6 +38,14 @@ const RATING_LABELS = {
 const ORDER = ['fantastic','great','good','mixed','okay','lame'];
 const ALL_RATINGS = [...ORDER, 'unrated'];
 
+// Titles that are never shown or saved, even if a scrape picked them up.
+// Keep in sync with EXCLUDED_TITLES in create_game_log_all_played_lists.py.
+const EXCLUDED_TITLES = ['Big Hops Together'];
+const EXCLUDED_SET = new Set(EXCLUDED_TITLES.map(t => t.trim().toLowerCase()));
+function isExcluded(title) {
+  return EXCLUDED_SET.has(String(title || '').trim().toLowerCase());
+}
+
 // Year-tab computation constants (mirror the Python scraper).
 const HISTORIC_START_YEAR = 2024;
 const AWARD_ONLY_CUTOFF_YEAR = 1999;
@@ -350,7 +358,7 @@ function openExternal(url) {
 
 
 // ── List view ─────────────────────────────────────────
-function buildRow(game) {
+function buildRow(game, rank) {
   const color = RATING_COLORS[game.rating] || '#888';
   const label = RATING_LABELS[game.rating] || game.rating;
 
@@ -369,6 +377,7 @@ function buildRow(game) {
   row.style.setProperty('--row-accent', color);
   if (game.url) row.addEventListener('dblclick', () => openExternal(game.url));
   row.innerHTML = `
+    <div class="game-rank">${rank}</div>
     <div class="game-cover-wrap cover-hover">${coverHtml}<span class="cover-hover-title">${escapeHtml(game.title)}</span></div>
     <div class="game-body">
       <div class="game-title">${escapeHtml(game.title)}</div>
@@ -568,23 +577,38 @@ function setFilter(filter, btn) {
   renderList();
 }
 
+// When on, the List view hides games not released in the selected year.
+let sameYearOnly = false;
+
+function setSameYearOnly(on) {
+  sameYearOnly = !!on;
+  renderList();
+}
+
 function renderList() {
   const list    = document.getElementById('game-list');
   const countEl = document.getElementById('game-count');
   list.innerHTML = '';
   const allGames = ALL_RATINGS.flatMap(r => state[r]);
-  const filtered = currentFilter === 'all'
+  let filtered = currentFilter === 'all'
     ? allGames
     : allGames.filter(g => g.rating === currentFilter);
+  if (sameYearOnly) {
+    filtered = filtered.filter(g => parseInt(g.release_year, 10) === currentYear);
+  }
   if (filtered.length === 0) {
-    list.innerHTML = '<div class="empty">No games with this rating yet.</div>';
+    list.innerHTML = sameYearOnly
+      ? `<div class="empty">No games released in ${currentYear} match this filter.</div>`
+      : '<div class="empty">No games with this rating yet.</div>';
     countEl.textContent = '';
     return;
   }
+  // Stable sort by tier keeps the within-tier order from the Tier view.
   const sorted = [...filtered].sort((a, b) =>
     ALL_RATINGS.indexOf(a.rating) - ALL_RATINGS.indexOf(b.rating));
   countEl.textContent = `${sorted.length} game${sorted.length !== 1 ? 's' : ''}`;
-  sorted.forEach(game => list.appendChild(buildRow(game)));
+  // Numbers are assigned after filtering, so they always run 1..N with no gaps.
+  sorted.forEach((game, i) => list.appendChild(buildRow(game, i + 1)));
 }
 
 function renderTiers() {
@@ -667,7 +691,6 @@ function buildGotySlot(cat, large) {
 
   if (holder) {
     artBox.classList.add('cover-hover');
-    let wasDragged = false;
     const img = holder.cover
       ? (() => {
           const i = document.createElement('img');
@@ -705,7 +728,6 @@ function buildGotySlot(cat, large) {
     artBox.appendChild(removeBtn);
 
     artBox.addEventListener('dragstart', e => {
-      wasDragged = true;
       gotyDragGame = { title: holder.title, mode: 'slot', fromCategory: cat.key };
       setTimeout(() => artBox.classList.add('dragging'), 0);
       e.dataTransfer.effectAllowed = 'move';
@@ -715,15 +737,8 @@ function buildGotySlot(cat, large) {
       artBox.classList.remove('dragging');
       gotyDragGame = null;
     });
-    let slotClickTimer = null;
-    artBox.addEventListener('click', e => {
-      if (wasDragged) { wasDragged = false; return; }
-      if (activePickerAnchor === artBox) return;
-      if (slotClickTimer) { clearTimeout(slotClickTimer); slotClickTimer = null; }
-      slotClickTimer = setTimeout(() => { slotClickTimer = null; showRatingPicker(holder, artBox); }, 220);
-    });
+    // No click-to-change-tier in GOTY view; double-click still opens the game page.
     artBox.addEventListener('dblclick', () => {
-      if (slotClickTimer) { clearTimeout(slotClickTimer); slotClickTimer = null; }
       if (holder.url) openExternal(holder.url);
     });
   } else {
@@ -789,10 +804,7 @@ function buildGotyCandidate(game) {
   item.appendChild(tooltip);
   item.appendChild(coverEl);
 
-  let wasDragged = false;
-  let clickTimer  = null;
   item.addEventListener('dragstart', e => {
-    wasDragged = true;
     gotyDragGame = { title: game.title, mode: 'candidate' };
     setTimeout(() => item.classList.add('dragging'), 0);
     e.dataTransfer.effectAllowed = 'move';
@@ -804,14 +816,8 @@ function buildGotyCandidate(game) {
     cancelAutoScroll();
     gotyDragGame = null;
   });
-  item.addEventListener('click', e => {
-    if (wasDragged) { wasDragged = false; return; }
-    if (activePickerAnchor === item) return;
-    if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
-    clickTimer = setTimeout(() => { clickTimer = null; showRatingPicker(game, item); }, 220);
-  });
+  // No click-to-change-tier in GOTY view; double-click still opens the game page.
   item.addEventListener('dblclick', () => {
-    if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
     if (game.url) openExternal(game.url);
   });
 
@@ -957,7 +963,10 @@ window.raterBridge = {
 // Called by the launcher after Firestore data loads and after each refresh.
 window.initRater = function(games, saveCb) {
   onSaveGames = saveCb || null;
-  deriveData(Array.isArray(games) ? games : []);
+  const incoming = Array.isArray(games) ? games : [];
+  const kept = incoming.filter(g => !isExcluded(g && g.title));
+  const purged = kept.length !== incoming.length;
+  deriveData(kept);
   ALL_STATE = {};
   currentYear = YEARS[0] || null;
   if (currentYear === null) {
@@ -972,4 +981,7 @@ window.initRater = function(games, saveCb) {
   buildYearTabs();
   applyViewAvailability();
   setView(yearMode(currentYear) !== 'full' ? 'goty' : 'tier');
+  // An excluded title was in the stored data: save the cleaned list so it's
+  // removed from Firestore too, not just hidden.
+  if (purged) markDirty();
 };

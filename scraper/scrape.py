@@ -29,6 +29,7 @@ from create_game_log_all_played_lists import (  # noqa: E402
     fetch_backloggd_list,
     fetch_release_years,
     merge_list_into_games,
+    is_excluded,
 )
 from create_game_log_historic import merge_master_list_into_games  # noqa: E402
 
@@ -142,6 +143,12 @@ def run(client, uid, mode, status):
     games, cover_map = web_to_internal(games_web)
     status.start(f'Found {len(games)} existing game(s).')
     log = status.log
+
+    # Drop any excluded titles that slipped into the stored data earlier.
+    purged = [g['title'] for g in games if is_excluded(g['title'])]
+    if purged:
+        games = [g for g in games if not is_excluded(g['title'])]
+        log(f'Removed excluded title(s): {", ".join(purged)}')
 
     all_cover_urls, all_page_urls, added_total = {}, {}, 0
 
