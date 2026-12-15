@@ -46,7 +46,17 @@
 
 <!-- ── App ───────────────────────────────────────────────────────── -->
 <div class="app" id="app" style="display:none;">
-  <aside class="sidebar">
+  <!-- Mobile-only top bar: the sidebar becomes a drop-down menu on phones so
+       the rater gets the full screen width. Hidden on desktop via CSS. -->
+  <div class="mobile-bar">
+    <button class="mobile-menu-btn" id="mobile-menu-btn" type="button" aria-expanded="false" aria-controls="sidebar">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M2 4h14M2 9h14M2 14h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      Menu
+    </button>
+    <span class="mobile-bar-summary" id="mobile-bar-summary"></span>
+  </div>
+
+  <aside class="sidebar" id="sidebar">
     <div class="sidebar-scroll">
       <section id="urls-section" class="collapsible">
         <div class="section-header">

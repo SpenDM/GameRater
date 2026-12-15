@@ -451,3 +451,83 @@
   word-break: break-word;
 }
 .save-status.error { color: var(--bad); }
+
+/* ── Mobile layout ─────────────────────────────────────────────
+   Side-by-side panes leave the rater only ~1/4 of a phone's width (the
+   sidebar keeps a 260px minimum), which cut games off in Tier view. On narrow
+   screens the rater takes the full width and the sidebar becomes a drop-down
+   menu opened from a top bar. */
+.mobile-bar { display: none; }
+
+@media (max-width: 768px) {
+  .app {
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    position: relative;
+  }
+
+  .mobile-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex: 0 0 auto;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .mobile-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 0.4rem 0.75rem;
+    font-family: 'Syne', sans-serif;
+    font-size: 0.85rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .app.menu-open .mobile-menu-btn {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #0f0f13;
+  }
+
+  .mobile-bar-summary {
+    font-family: 'Syne', sans-serif;
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--accent);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sidebar {
+    display: none;
+    position: absolute;
+    top: var(--mobile-bar-h, 52px);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    min-width: 0;
+    height: auto;
+    border-right: none;
+    background: var(--bg);
+  }
+
+  .app.menu-open .sidebar { display: flex; }
+
+  #rater-frame {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    height: auto;
+  }
+}

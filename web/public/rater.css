@@ -498,6 +498,28 @@
 
     .tier-cover-item:active { cursor: grabbing; }
 
+    /* Touch drag: stop long-press from selecting text / opening the image
+       menu, and style the floating copy that follows the finger. */
+    .tier-cover-item,
+    .goty-slot-cover-box {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    .touch-drag-ghost {
+      position: fixed;
+      z-index: 2000;
+      pointer-events: none;
+      opacity: 0.9;
+      transform: scale(1.08);
+      box-shadow: 0 10px 28px rgba(0,0,0,0.6);
+      border-radius: 4px;
+    }
+
+    .touch-drag-ghost .cover-hover-title,
+    .touch-drag-ghost .goty-remove-btn { display: none !important; }
+
     .tier-cover-item img,
     .tier-cover-placeholder {
       width: 88px;
@@ -760,10 +782,14 @@
     @media (max-width: 600px) {
       header, .year-tabs, .game-count, .toolbar, main { padding-left: 1rem; padding-right: 1rem; }
       .game-body { padding: 0.75rem 0.9rem; }
-      .tier-label-col { width: 110px; }
-      .tier-rating-img { width: 64px; height: 64px; }
-      .tier-cover-item { width: 66px; }
-      .tier-cover-item img, .tier-cover-placeholder { width: 66px; height: 88px; }
+      .toolbar { margin-top: 0.75rem; }
+      main { margin-top: 0.75rem; }
+      .tier-row { min-height: 96px; }
+      .tier-label-col { width: 64px; }
+      .tier-rating-img { width: 52px; height: 52px; }
+      .tier-covers { gap: 6px; padding: 10px; min-width: 0; }
+      .tier-cover-item { width: 60px; }
+      .tier-cover-item img, .tier-cover-placeholder { width: 60px; height: 80px; }
       .goty-grid { grid-template-columns: repeat(2, 1fr); }
       .goty-slot-goty .goty-slot-cover, .goty-slot-goty .goty-slot-empty { width: 150px; height: 200px; }
       .goty-grid .goty-slot-cover, .goty-grid .goty-slot-empty { width: 96px; height: 128px; }
