@@ -288,9 +288,24 @@ function onStatus(status) {
   }
 }
 
+// ── Mobile menu (sidebar as a drop-down on narrow screens) ─────────────
+const VIEW_NAMES = { tier: 'Tier', list: 'List', goty: 'GOTY' };
+const mobileMenuBtn = $('mobile-menu-btn');
+
+function setMobileMenu(open) {
+  const bar = document.querySelector('.mobile-bar');
+  if (bar) appView.style.setProperty('--mobile-bar-h', bar.offsetHeight + 'px');
+  appView.classList.toggle('menu-open', open);
+  mobileMenuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+mobileMenuBtn.addEventListener('click', () =>
+  setMobileMenu(!appView.classList.contains('menu-open')));
+
 // ── Rater controls (view toggle + year list drive the iframe) ──────────
 function syncRaterControls(meta) {
   if (!meta) return;
+  $('mobile-bar-summary').textContent =
+    meta.currentYear ? `${meta.currentYear} · ${VIEW_NAMES[meta.currentView] || ''}` : '';
   document.querySelectorAll('.year-item').forEach(b =>
     b.classList.toggle('active', parseInt(b.dataset.year) === meta.currentYear));
   document.querySelectorAll('#view-toggle .view-btn').forEach(b => {
@@ -311,6 +326,7 @@ function buildYearList(meta) {
     btn.addEventListener('click', () => {
       const b = raterBridge();
       if (b) syncRaterControls(b.setYear(yr));
+      setMobileMenu(false);
     });
     container.appendChild(btn);
   });
@@ -328,6 +344,7 @@ document.querySelectorAll('#view-toggle .view-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     const b = raterBridge();
     if (b) syncRaterControls(b.setView(btn.dataset.view));
+    setMobileMenu(false);
   });
 });
 

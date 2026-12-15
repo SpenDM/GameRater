@@ -314,6 +314,16 @@ function showRatingPicker(game, anchorEl) {
   });
 
   document.body.appendChild(picker);
+  // Keep the picker on-screen on narrow (mobile) viewports: clamp it
+  // horizontally, and flip it below the cover if there's no room above.
+  const pw = picker.offsetWidth, ph = picker.offsetHeight, margin = 6;
+  const cx = rect.left + rect.width / 2;
+  const minX = pw / 2 + margin, maxX = window.innerWidth - pw / 2 - margin;
+  picker.style.left = Math.round(maxX < minX ? window.innerWidth / 2 : Math.min(Math.max(cx, minX), maxX)) + 'px';
+  if (rect.top - 8 - ph < margin) {
+    picker.style.transform = 'translate(-50%, 0)';
+    picker.style.top = Math.round(rect.bottom + 8) + 'px';
+  }
   activePicker = picker;
   activePickerAnchor = anchorEl;
 }
@@ -341,6 +351,153 @@ function cancelAutoScroll() {
 
 document.addEventListener('dragover', e => { if (dragGame) startAutoScroll(e.clientY); });
 document.addEventListener('dragend',  () => cancelAutoScroll());
+
+// ── Touch drag (phones/tablets) ───────────────────────
+// HTML5 drag-and-drop events never fire for touch input on mobile browsers, so
+// touch gets its own path: press and hold a cover briefly, then drag it. A quick
+// swipe still scrolls the page and a tap still opens the rating picker. Drops
+// reuse the same moveTierGame / dropOnGotySlot logic as mouse drag-and-drop.
+const TOUCH_HOLD_MS   = 300;  // hold this long before a drag starts
+const TOUCH_SLOP_PX   = 10;   // moving further than this first means "scroll"
+let touchDrag = null;          // { el, getPayload, payload, x, y, startX, startY, timer, active, ghost, offX, offY }
+
+function attachTouchDrag(el, getPayload) {
+  el.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) { endTouchDrag(false); return; }
+    endTouchDrag(false);
+    const t = e.touches[0];
+    touchDrag = {
+      el, getPayload, payload: null, active: false, ghost: null,
+      startX: t.clientX, startY: t.clientY, x: t.clientX, y: t.clientY,
+      timer: setTimeout(activateTouchDrag, TOUCH_HOLD_MS),
+    };
+  }, { passive: true });
+  // Long-press would otherwise open the image/context menu on iOS/Android.
+  el.addEventListener('contextmenu', e => {
+    if (touchDrag && touchDrag.el === el) e.preventDefault();
+  });
+}
+
+function activateTouchDrag() {
+  const td = touchDrag;
+  if (!td || td.active || !td.el.isConnected) return;
+  td.active  = true;
+  td.payload = td.getPayload();
+  if (td.payload.kind === 'tier') dragGame = { title: td.payload.title, fromRating: td.payload.fromRating };
+  else gotyDragGame = { title: td.payload.title, mode: td.payload.mode, fromCategory: td.payload.fromCategory };
+  closePicker();
+
+  const rect  = td.el.getBoundingClientRect();
+  const ghost = td.el.cloneNode(true);
+  ghost.classList.remove('dragging');
+  ghost.classList.add('touch-drag-ghost');
+  ghost.style.width  = rect.width + 'px';
+  ghost.style.height = rect.height + 'px';
+  td.offX  = td.x - rect.left;
+  td.offY  = td.y - rect.top;
+  td.ghost = ghost;
+  positionGhost();
+  document.body.appendChild(ghost);
+  td.el.classList.add('dragging');
+  if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) { /* ignore */ } }
+}
+
+function positionGhost() {
+  const td = touchDrag;
+  if (!td || !td.ghost) return;
+  td.ghost.style.left = (td.x - td.offX) + 'px';
+  td.ghost.style.top  = (td.y - td.offY) + 'px';
+}
+
+function clearDropHighlights() {
+  document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+  document.querySelectorAll('.drop-before').forEach(el => el.classList.remove('drop-before'));
+}
+
+// Resolve what's under the finger into a drop target (or null).
+function touchDropTarget(x, y) {
+  const td = touchDrag;
+  const under = document.elementFromPoint(x, y);
+  if (!td || !under) return null;
+  if (td.payload.kind === 'tier') {
+    const item = under.closest('.tier-cover-item[data-rating]');
+    if (item && item !== td.el) {
+      const r = item.getBoundingClientRect();
+      return { type: 'item', el: item, covers: item.closest('.tier-covers'),
+               insertBefore: x < r.left + r.width / 2 };
+    }
+    const covers = under.closest('.tier-covers[data-drop-rating]');
+    if (covers) return { type: 'row', el: covers, covers };
+    return null;
+  }
+  const slot = under.closest('.goty-slot[data-cat-key]');
+  return slot ? { type: 'slot', el: slot } : null;
+}
+
+function updateTouchHighlights() {
+  clearDropHighlights();
+  const target = touchDropTarget(touchDrag.x, touchDrag.y);
+  if (!target) return;
+  if (target.type === 'slot') { target.el.classList.add('drag-over'); return; }
+  if (target.covers) target.covers.classList.add('drag-over');
+  if (target.type === 'item' && target.insertBefore) target.el.classList.add('drop-before');
+}
+
+function endTouchDrag(drop) {
+  const td = touchDrag;
+  if (!td) return;
+  touchDrag = null;
+  clearTimeout(td.timer);
+  if (!td.active) return;
+  td.ghost.remove();
+  td.el.classList.remove('dragging');
+  cancelAutoScroll();
+  clearDropHighlights();
+  const payload = td.payload;
+  dragGame = null;
+  gotyDragGame = null;
+  if (!drop) return;
+  touchDrag = td;  // touchDropTarget reads the payload / source element
+  const target = touchDropTarget(td.x, td.y);
+  touchDrag = null;
+  if (!target) return;
+  if (target.type === 'item') {
+    moveTierGame(payload.title, payload.fromRating, target.el.dataset.rating,
+                 target.el.dataset.title, target.insertBefore);
+  } else if (target.type === 'row') {
+    moveTierGame(payload.title, payload.fromRating, target.el.dataset.dropRating, null, false);
+  } else if (target.type === 'slot') {
+    dropOnGotySlot(target.el.dataset.catKey, payload);
+  }
+}
+
+document.addEventListener('touchmove', e => {
+  const td = touchDrag;
+  if (!td) return;
+  const t = e.touches[0];
+  if (!t) return;
+  td.x = t.clientX;
+  td.y = t.clientY;
+  if (!td.active) {
+    // Finger moved before the hold finished: treat it as a scroll.
+    if (Math.hypot(td.x - td.startX, td.y - td.startY) > TOUCH_SLOP_PX) endTouchDrag(false);
+    return;
+  }
+  e.preventDefault();  // stop the page scrolling while dragging
+  positionGhost();
+  updateTouchHighlights();
+  startAutoScroll(td.y);
+}, { passive: false });
+
+document.addEventListener('touchend', e => {
+  const td = touchDrag;
+  if (!td) return;
+  // Suppress the synthetic click (which would open the rating picker) after a drag.
+  if (td.active && e.cancelable) e.preventDefault();
+  endTouchDrag(true);
+}, { passive: false });
+
+document.addEventListener('touchcancel', () => endTouchDrag(false));
 
 function escapeHtml(str) {
   return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -465,21 +622,31 @@ function makeCoverItem(game, rating) {
     e.preventDefault();
     e.stopPropagation();
     if (!dragGame || dragGame.title === game.title) return;
-    const toRating    = rating;
     const rect        = item.getBoundingClientRect();
     const insertBefore = e.clientX < rect.left + rect.width / 2;
-    const srcList = state[dragGame.fromRating];
-    const srcIdx  = srcList.findIndex(g => g.title === dragGame.title);
-    const [moved] = srcList.splice(srcIdx, 1);
-    moved.rating  = toRating;
-    const dstList = state[toRating];
-    const dstIdx  = dstList.findIndex(g => g.title === game.title);
-    dstList.splice(insertBefore ? dstIdx : dstIdx + 1, 0, moved);
-    markDirty();
-    renderTiers();
+    moveTierGame(dragGame.title, dragGame.fromRating, rating, game.title, insertBefore);
   });
 
+  attachTouchDrag(item, () => ({ kind: 'tier', title: game.title, fromRating: rating }));
+
   return item;
+}
+
+// Move a game between/within tiers. targetTitle === null appends to the end
+// of toRating; otherwise the game lands before/after the target game.
+function moveTierGame(title, fromRating, toRating, targetTitle, insertBefore) {
+  if (targetTitle !== null && targetTitle === title) return;
+  const srcList = state[fromRating];
+  const srcIdx  = srcList ? srcList.findIndex(g => g.title === title) : -1;
+  if (srcIdx === -1 || !state[toRating]) return;
+  const [moved] = srcList.splice(srcIdx, 1);
+  moved.rating  = toRating;
+  const dstList = state[toRating];
+  const dstIdx  = targetTitle === null ? -1 : dstList.findIndex(g => g.title === targetTitle);
+  if (dstIdx === -1) dstList.push(moved);
+  else dstList.splice(insertBefore ? dstIdx : dstIdx + 1, 0, moved);
+  markDirty();
+  renderTiers();
 }
 
 function buildTierRow(rating) {
@@ -538,14 +705,7 @@ function buildTierRow(rating) {
     coversDiv.classList.remove('drag-over');
     if (!dragGame) return;
     if (e.target.closest('.tier-cover-item')) return;
-    const srcList = state[dragGame.fromRating];
-    const srcIdx  = srcList.findIndex(g => g.title === dragGame.title);
-    if (srcIdx === -1) return;
-    const [moved] = srcList.splice(srcIdx, 1);
-    moved.rating  = rating;
-    state[rating].push(moved);
-    markDirty();
-    renderTiers();
+    moveTierGame(dragGame.title, dragGame.fromRating, rating, null, false);
   });
 
   row.appendChild(coversDiv);
@@ -677,9 +837,15 @@ function removeCategory(key, title) {
   renderGoty();
 }
 
+function dropOnGotySlot(key, drag) {
+  if (drag.mode === 'candidate') assignCategory(key, drag.title);
+  else if (drag.mode === 'slot') moveCategory(key, drag.fromCategory, drag.title);
+}
+
 function buildGotySlot(cat, large) {
   const slot = document.createElement('div');
   slot.className = 'goty-slot' + (large ? ' goty-slot-goty' : '');
+  slot.dataset.catKey = cat.key;
 
   const artWrap = document.createElement('div');
   artWrap.className = 'goty-slot-art';
@@ -737,6 +903,7 @@ function buildGotySlot(cat, large) {
       artBox.classList.remove('dragging');
       gotyDragGame = null;
     });
+    attachTouchDrag(artBox, () => ({ kind: 'goty', title: holder.title, mode: 'slot', fromCategory: cat.key }));
     // No click-to-change-tier in GOTY view; double-click still opens the game page.
     artBox.addEventListener('dblclick', () => {
       if (holder.url) openExternal(holder.url);
@@ -766,8 +933,7 @@ function buildGotySlot(cat, large) {
     e.preventDefault();
     slot.classList.remove('drag-over');
     if (!gotyDragGame) return;
-    if (gotyDragGame.mode === 'candidate') assignCategory(cat.key, gotyDragGame.title);
-    else if (gotyDragGame.mode === 'slot') moveCategory(cat.key, gotyDragGame.fromCategory, gotyDragGame.title);
+    dropOnGotySlot(cat.key, gotyDragGame);
     gotyDragGame = null;
   });
 
@@ -816,6 +982,7 @@ function buildGotyCandidate(game) {
     cancelAutoScroll();
     gotyDragGame = null;
   });
+  attachTouchDrag(item, () => ({ kind: 'goty', title: game.title, mode: 'candidate' }));
   // No click-to-change-tier in GOTY view; double-click still opens the game page.
   item.addEventListener('dblclick', () => {
     if (game.url) openExternal(game.url);
