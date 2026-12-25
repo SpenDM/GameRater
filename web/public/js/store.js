@@ -4,11 +4,14 @@
 //   users/{uid}            -> { config: {folder_url, master_url}, status: {...} }
 //   users/{uid}/data/games -> { games: [ {title,rating,review,url,year_played,
 //                                          release_year,cover,categories[]}, ... ] }
+//   users/{uid}/data/characters -> { years: { [year]: [ {id,name,game,image,stored}, ... ] } }
+//   users/{uid}/characterPictures/{id} -> { data: <small JPEG data URL> }
 import { db } from './firebase.js';
 import {
   doc,
   getDoc,
   setDoc,
+  deleteDoc,
   onSnapshot,
 } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
 
@@ -49,6 +52,33 @@ export async function loadGames(uid) {
 export async function saveGames(uid, games) {
   await setDoc(gamesDoc(uid), { games, updatedAt: Date.now() });
   return true;
+}
+
+// ── Character view ──
+const charactersDoc = (uid) => doc(db, 'users', uid, 'data', 'characters');
+const pictureDoc    = (uid, id) => doc(db, 'users', uid, 'characterPictures', id);
+
+export async function loadCharacters(uid) {
+  const snap = await getDoc(charactersDoc(uid));
+  return (snap.exists() && snap.data().years) || {};
+}
+
+// Merging replaces only this year's list and leaves the other years alone.
+export async function saveCharacterYear(uid, year, list) {
+  await setDoc(charactersDoc(uid), { years: { [year]: list }, updatedAt: Date.now() }, { merge: true });
+}
+
+export async function loadCharacterPicture(uid, id) {
+  const snap = await getDoc(pictureDoc(uid, id));
+  return (snap.exists() && snap.data().data) || '';
+}
+
+export async function saveCharacterPicture(uid, id, dataUrl) {
+  await setDoc(pictureDoc(uid, id), { data: dataUrl });
+}
+
+export async function deleteCharacterPicture(uid, id) {
+  await deleteDoc(pictureDoc(uid, id));
 }
 
 // Subscribe to the user's scrape status doc; cb receives the status object
