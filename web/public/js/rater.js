@@ -183,7 +183,9 @@ function setYear(yr) {
   document.querySelectorAll('.year-tab').forEach(b =>
     b.classList.toggle('active', parseInt(b.dataset.year) === yr));
   applyViewAvailability();
-  setView(yearMode(yr) !== 'full' ? 'goty' : currentView);
+  // Tier and List are hidden for restricted years; Characters and GOTY aren't.
+  const available = yearMode(yr) === 'full' || currentView === 'characters';
+  setView(available ? currentView : 'goty');
 }
 
 // ── Dirty tracking + autosave ─────────────────────────
@@ -384,6 +386,7 @@ function activateTouchDrag() {
   td.active  = true;
   td.payload = td.getPayload();
   if (td.payload.kind === 'tier') dragGame = { title: td.payload.title, fromRating: td.payload.fromRating };
+  else if (td.payload.kind === 'character') charDrag = td.payload;
   else gotyDragGame = { title: td.payload.title, mode: td.payload.mode, fromCategory: td.payload.fromCategory };
   closePicker();
 
@@ -430,6 +433,13 @@ function touchDropTarget(x, y) {
     if (covers) return { type: 'row', el: covers, covers };
     return null;
   }
+  if (td.payload.kind === 'character') {
+    const grid = under.closest('.char-grid');
+    if (!grid) return null;
+    const item = under.closest('.char-item');
+    if (!item || item === td.el) return { type: 'char-grid', el: grid, covers: grid };
+    return { type: 'char-item', el: item, covers: grid, insertBefore: dropsBefore(item, x) };
+  }
   const slot = under.closest('.goty-slot[data-cat-key]');
   return slot ? { type: 'slot', el: slot } : null;
 }
@@ -440,7 +450,7 @@ function updateTouchHighlights() {
   if (!target) return;
   if (target.type === 'slot') { target.el.classList.add('drag-over'); return; }
   if (target.covers) target.covers.classList.add('drag-over');
-  if (target.type === 'item' && target.insertBefore) target.el.classList.add('drop-before');
+  if (target.insertBefore) target.el.classList.add('drop-before');
 }
 
 function endTouchDrag(drop) {
@@ -456,6 +466,7 @@ function endTouchDrag(drop) {
   const payload = td.payload;
   dragGame = null;
   gotyDragGame = null;
+  charDrag = null;
   if (!drop) return;
   touchDrag = td;  // touchDropTarget reads the payload / source element
   const target = touchDropTarget(td.x, td.y);
@@ -468,6 +479,10 @@ function endTouchDrag(drop) {
     moveTierGame(payload.title, payload.fromRating, target.el.dataset.dropRating, null, false);
   } else if (target.type === 'slot') {
     dropOnGotySlot(target.el.dataset.catKey, payload);
+  } else if (target.type === 'char-item') {
+    dropCharacter(payload, target.el.dataset.charId, target.insertBefore);
+  } else if (target.type === 'char-grid' && !target.el.contains(td.el)) {
+    dropCharacter(payload, null, false);
   }
 }
 
@@ -720,13 +735,16 @@ function setView(view) {
   currentView = view;
   document.getElementById('btn-list').classList.toggle('active', view === 'list');
   document.getElementById('btn-tier').classList.toggle('active', view === 'tier');
+  document.getElementById('btn-characters').classList.toggle('active', view === 'characters');
   document.getElementById('btn-goty').classList.toggle('active', view === 'goty');
   document.getElementById('filter-bar').style.display = view === 'list' ? '' : 'none';
   document.getElementById('game-list').style.display = view === 'list' ? '' : 'none';
   document.getElementById('tier-view').style.display = view === 'tier' ? '' : 'none';
+  document.getElementById('character-view').style.display = view === 'characters' ? '' : 'none';
   document.getElementById('goty-view').style.display  = view === 'goty' ? '' : 'none';
   if (view === 'list') renderList();
   else if (view === 'tier') renderTiers();
+  else if (view === 'characters') renderCharacters();
   else renderGoty();
 }
 
@@ -940,7 +958,9 @@ function buildGotySlot(cat, large) {
   return slot;
 }
 
-function buildGotyCandidate(game) {
+// Cover for a game in the list under the GOTY and Character views. The caller
+// adds the drag behavior.
+function buildCandidateCover(game) {
   const item = document.createElement('div');
   item.className = 'tier-cover-item cover-hover';
   item.draggable = true;
@@ -970,6 +990,17 @@ function buildGotyCandidate(game) {
   item.appendChild(tooltip);
   item.appendChild(coverEl);
 
+  // No click-to-change-tier here; double-click still opens the game page.
+  item.addEventListener('dblclick', () => {
+    if (game.url) openExternal(game.url);
+  });
+
+  return item;
+}
+
+function buildGotyCandidate(game) {
+  const item = buildCandidateCover(game);
+
   item.addEventListener('dragstart', e => {
     gotyDragGame = { title: game.title, mode: 'candidate' };
     setTimeout(() => item.classList.add('dragging'), 0);
@@ -983,12 +1014,40 @@ function buildGotyCandidate(game) {
     gotyDragGame = null;
   });
   attachTouchDrag(item, () => ({ kind: 'goty', title: game.title, mode: 'candidate' }));
-  // No click-to-change-tier in GOTY view; double-click still opens the game page.
-  item.addEventListener('dblclick', () => {
-    if (game.url) openExternal(game.url);
-  });
 
   return item;
+}
+
+// The list of games released in the current year that sits below the GOTY and
+// Character views. buildItem makes one draggable game.
+function buildCandidatesSection(title, buildItem) {
+  const section = document.createDocumentFragment();
+
+  const heading = document.createElement('div');
+  heading.className = 'goty-candidates-heading';
+  heading.textContent = title;
+  section.appendChild(heading);
+
+  const candidatesWrap = document.createElement('div');
+  candidatesWrap.className = 'goty-candidates tier-covers';
+
+  const candidates = allGamesFlat()
+    .filter(g => parseInt(g.release_year, 10) === currentYear)
+    .sort((a, b) => ALL_RATINGS.indexOf(a.rating) - ALL_RATINGS.indexOf(b.rating));
+
+  if (candidates.length === 0) {
+    const empty = document.createElement('span');
+    empty.className   = 'tier-empty';
+    empty.textContent = 'No games released in ' + currentYear + ' on this list.';
+    candidatesWrap.appendChild(empty);
+  } else {
+    candidates.forEach(game => candidatesWrap.appendChild(buildItem(game)));
+  }
+  section.appendChild(candidatesWrap);
+
+  document.getElementById('game-count').textContent =
+    `${candidates.length} candidate${candidates.length !== 1 ? 's' : ''}`;
+  return section;
 }
 
 function renderGoty() {
@@ -1013,47 +1072,24 @@ function renderGoty() {
 
   container.appendChild(slotsWrap);
 
-  const heading = document.createElement('div');
-  heading.className = 'goty-candidates-heading';
-  heading.textContent = 'Candidates';
-  container.appendChild(heading);
-
-  const candidatesWrap = document.createElement('div');
-  candidatesWrap.className = 'goty-candidates tier-covers';
-
-  const candidates = allGamesFlat()
-    .filter(g => parseInt(g.release_year, 10) === currentYear)
-    .sort((a, b) => ALL_RATINGS.indexOf(a.rating) - ALL_RATINGS.indexOf(b.rating));
-
-  if (candidates.length === 0) {
-    const empty = document.createElement('span');
-    empty.className   = 'tier-empty';
-    empty.textContent = 'No games released in ' + currentYear + ' on this list.';
-    candidatesWrap.appendChild(empty);
-  } else {
-    candidates.forEach(game => candidatesWrap.appendChild(buildGotyCandidate(game)));
-  }
-
-  container.appendChild(candidatesWrap);
-
-  document.getElementById('game-count').textContent =
-    `${candidates.length} candidate${candidates.length !== 1 ? 's' : ''}`;
+  container.appendChild(buildCandidatesSection('Candidates', buildGotyCandidate));
 }
 
 // ── Export the current view to a PNG (rasterized with html2canvas) ────
 // Builds a clean off-screen copy of just the tiers (Tier view, unrated
-// excluded) or the award slots (GOTY view, candidates excluded) for the
+// excluded), the character grid or the award slots (candidates excluded) for the
 // current year, then hands the resulting PNG data URL back to the launcher.
 async function exportImage() {
   const view = currentView;
-  if (view !== 'tier' && view !== 'goty') {
+  if (view === 'list') {
     return { ok: false, error: 'unsupported-view' };
   }
   if (typeof html2canvas !== 'function') {
     return { ok: false, error: 'html2canvas-missing' };
   }
 
-  const refView = document.getElementById(view === 'tier' ? 'tier-view' : 'goty-view');
+  const refView = document.getElementById(
+    { tier: 'tier-view', characters: 'character-view', goty: 'goty-view' }[view]);
   const width = Math.max(refView ? refView.offsetWidth : 0, 640);
 
   const wrap = document.createElement('div');
@@ -1066,6 +1102,8 @@ async function exportImage() {
     tiers.className = 'tier-view';
     ORDER.forEach(rating => tiers.appendChild(buildTierRow(rating)));
     wrap.appendChild(tiers);
+  } else if (view === 'characters') {
+    wrap.appendChild(buildCharacterGrid());
   } else {
     // All award slots, without the candidates picker below them.
     const slotsWrap = document.createElement('div');
@@ -1084,6 +1122,7 @@ async function exportImage() {
   }
 
   document.body.appendChild(wrap);
+  await Promise.all(Array.from(wrap.querySelectorAll('.char-item')).map(el => el.pictureReady));
   await Promise.all(Array.from(wrap.querySelectorAll('.tier-rating-img')).map(img =>
     img.complete ? Promise.resolve() : new Promise(r => { img.onload = r; img.onerror = r; })
   ));
@@ -1126,10 +1165,12 @@ window.raterBridge = {
   exportImage: () => exportImage(),
 };
 
-// Entry point: (re)initialize the rater with a games array + save callback.
+// Entry point: (re)initialize the rater with a games array + save callback, plus
+// the character store (see makeCharacterStore in launcher.js).
 // Called by the launcher after Firestore data loads and after each refresh.
-window.initRater = function(games, saveCb) {
+window.initRater = function(games, saveCb, charStore) {
   onSaveGames = saveCb || null;
+  initCharacters(charStore);
   const incoming = Array.isArray(games) ? games : [];
   const kept = incoming.filter(g => !isExcluded(g && g.title));
   const purged = kept.length !== incoming.length;
@@ -1140,6 +1181,7 @@ window.initRater = function(games, saveCb) {
     // No games yet — clear the views.
     document.getElementById('year-tabs').innerHTML = '';
     document.getElementById('tier-view').innerHTML = '';
+    document.getElementById('character-view').innerHTML = '';
     document.getElementById('goty-view').innerHTML = '';
     document.getElementById('game-list').innerHTML = '';
     return;

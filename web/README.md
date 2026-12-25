@@ -13,8 +13,11 @@ Cloudflare Worker (this repo, deployed from GitHub via Workers Builds)
     src/cover.js              same-origin cover-image proxy (for PNG export)
   public/                     static assets (served by the Worker's asset binding)
     index.html                launcher shell (login + sidebar + rater iframe)
-    rater.html + rater.css    the rater view (tier / list / GOTY), CSS-isolated
+    rater.html + rater.css    the rater view (tier / list / characters / GOTY), CSS-isolated
     js/rater.js               data-driven rater (ported from the desktop template)
+    js/characters.js          Character view: favorite characters per release year
+    js/character-search.js    character names + pictures from Fandom wikis
+    js/character-wikis.js     which wiki covers which game or series
     js/{firebase,auth,store,launcher}.js
 
 Firebase        Auth (Google + email/password) + Firestore (per-user data)
@@ -26,8 +29,22 @@ Data model (Firestore):
 users/{uid}              { config: {folder_url, master_url}, status: {...} }
 users/{uid}/data/games   { games: [ {title,rating,review,url,year_played,
                                       release_year,cover,categories[]}, ... ] }
+users/{uid}/data/characters        { years: { [year]: [ {id,name,game,image,stored}, ... ] } }
+users/{uid}/characterPictures/{id} { data: <resized JPEG data URL> }
 ```
 Security rules (`../firestore.rules`) restrict each user to their own `users/{uid}` subtree.
+
+## Character search
+
+The Character view looks up names and pictures in the browser, straight from the
+game's Fandom wiki (public MediaWiki API, no key). The wiki comes from
+`js/character-wikis.js`; games not listed there are looked up on Wikidata by
+their IGDB slug, then by guessing the wiki's name from the title. If a game finds
+no wiki, or the wrong one, add a line to `character-wikis.js`.
+
+Chosen pictures are resized and copied to the user's own Firestore data, so they
+keep working if the wiki changes. Text on Fandom is generally CC BY-SA; pictures
+have their own licenses.
 
 ## One-time external setup
 

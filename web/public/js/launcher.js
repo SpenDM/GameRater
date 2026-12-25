@@ -1,7 +1,8 @@
 // Launcher shell: auth gate + sidebar wiring + rater iframe bridge.
 // Web port of assets/launcher.html's script (pywebview → Firestore/GitHub Action).
 import { onAuthChanged, loginGoogle, loginEmail, registerEmail, signOut, getIdToken, authErrorMessage } from './auth.js';
-import { loadConfig, saveConfig, loadGames, saveGames, saveSections, watchStatus } from './store.js';
+import { loadConfig, saveConfig, loadGames, saveGames, saveSections, watchStatus,
+  loadCharacters, saveCharacterYear, loadCharacterPicture, saveCharacterPicture, deleteCharacterPicture } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -123,10 +124,34 @@ function makeSaveCb() {
   };
 }
 
+// Persistence hooks for the Character view. One store per sign-in: the rater
+// keeps its in-memory characters when it's re-initialized with the same store.
+async function makeCharacterStore(forUid) {
+  let years = {}, loadError = false;
+  try { years = await loadCharacters(forUid); }
+  catch (e) { loadError = true; }  // the view turns read-only rather than overwrite
+
+  const saving = async (write) => {
+    setSaveStatus('saving');
+    try { await write(); setSaveStatus('saved'); return true; }
+    catch (e) { setSaveStatus('error', e.message || String(e)); return false; }
+  };
+  return {
+    years,
+    loadError,
+    // JSON round-trip for the same cross-frame reason as in makeSaveCb.
+    saveYear: (yr, list) => saving(() => saveCharacterYear(forUid, yr, JSON.parse(JSON.stringify(list)))),
+    savePicture: (id, dataUrl) => saving(() => saveCharacterPicture(forUid, id, dataUrl)),
+    loadPicture: (id) => loadCharacterPicture(forUid, id).catch(() => ''),
+    deletePicture: (id) => deleteCharacterPicture(forUid, id).catch(() => {}),
+  };
+}
+
 // ── Rater iframe bridge ────────────────────────────────────────────────
 const raterFrame = $('rater-frame');
 let frameReady = false;
 let latestGames = null;
+let characterStore = null;
 
 function raterBridge() {
   try { return raterFrame.contentWindow.raterBridge || null; } catch (e) { return null; }
@@ -151,7 +176,7 @@ function maybeInitRater() {
   if (!frameReady || latestGames === null) return;
   const fn = raterFrame.contentWindow.initRater;
   if (typeof fn !== 'function') return;
-  fn(latestGames, makeSaveCb());
+  fn(latestGames, makeSaveCb(), characterStore);
   onRaterLoad();
 }
 
@@ -163,6 +188,7 @@ async function startApp() {
   applySectionStates(config.sections || {});
   setButtonsEnabled(true);
 
+  characterStore = await makeCharacterStore(uid);
   latestGames = await loadGames(uid);
   maybeInitRater();
 
@@ -173,7 +199,7 @@ async function reloadGames() {
   latestGames = await loadGames(uid);
   const fn = raterFrame.contentWindow.initRater;
   if (frameReady && typeof fn === 'function') {
-    fn(latestGames, makeSaveCb());
+    fn(latestGames, makeSaveCb(), characterStore);
     onRaterLoad();
   }
 }
@@ -289,7 +315,7 @@ function onStatus(status) {
 }
 
 // ── Mobile menu (sidebar as a drop-down on narrow screens) ─────────────
-const VIEW_NAMES = { tier: 'Tier', list: 'List', goty: 'GOTY' };
+const VIEW_NAMES = { tier: 'Tier', list: 'List', characters: 'Characters', goty: 'GOTY' };
 const mobileMenuBtn = $('mobile-menu-btn');
 
 function setMobileMenu(open) {
@@ -363,8 +389,8 @@ exportBtn.addEventListener('click', async () => {
     return;
   }
   const meta = bridge.getMeta();
-  if (meta.currentView !== 'tier' && meta.currentView !== 'goty') {
-    setExportMsg('Switch to Tier or GOTY view to export.', true);
+  if (meta.currentView === 'list') {
+    setExportMsg('Switch to Tier, Characters or GOTY view to export.', true);
     return;
   }
   exportBtn.disabled = true;
@@ -373,12 +399,12 @@ exportBtn.addEventListener('click', async () => {
     const img = await bridge.exportImage();
     if (!img || !img.ok) {
       const reason = img && img.error === 'unsupported-view'
-        ? 'Switch to Tier or GOTY view to export.'
+        ? 'Switch to Tier, Characters or GOTY view to export.'
         : `Could not create image${img && img.error ? `: ${img.error}` : ''}.`;
       setExportMsg(reason, true);
       return;
     }
-    const kind = img.view === 'goty' ? 'GOTY' : 'Tiers';
+    const kind = { tier: 'Tiers', characters: 'Characters', goty: 'GOTY' }[img.view];
     const yearStr = String(img.year || 'export').replace(/[^0-9A-Za-z]/g, '') || 'export';
     const a = document.createElement('a');
     a.href = img.dataUrl;
