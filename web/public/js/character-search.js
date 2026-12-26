@@ -12,7 +12,10 @@
 //   2. Load the wiki's character categories, preferring ones for this exact game
 //      ("Characters in Breath of the Wild").
 //   3. Match what's typed. On a wiki that covers several games, a character only
-//      counts if its page and the game's page are linked, or a category says so.
+//      counts if it's on this game's own character list. Without such a list, its
+//      page and the game's page must be linked.
+//   4. On those wikis, look through each match's page for a picture from this game
+//      (character-versions.js).
 
 const CharacterSearch = (() => {
   const MAX_RESULTS = 20;
@@ -85,9 +88,11 @@ const CharacterSearch = (() => {
   function seriesNames(title) {
     const names = new Set();
     title.split(/:| - /).forEach(t => {
-      // "Kirby's Dream Land" is on the Kirby wiki.
-      const words = normalize(t.replace(/(\p{L})['’]s\b/gu, '$1')).split(' ').filter(w => !new RegExp(`^${NUMERAL}$`).test(w));
+      const words = normalize(t).split(' ').filter(w => !new RegExp(`^${NUMERAL}$`).test(w));
       const runs = [];
+      // "Kirby's Dream Land" is on the Kirby wiki.
+      const owner = /^(\p{L}{4,})['’]s\b/u.exec(t);
+      if (owner) names.add(normalize(owner[1]));
       for (let i = 0; i < words.length; i++) {
         for (let n = 1; n <= 4 && i + n <= words.length; n++) {
           const run = words.slice(i, i + n);
@@ -98,6 +103,8 @@ const CharacterSearch = (() => {
       }
       runs.sort((a, b) => words.indexOf(a[0]) - words.indexOf(b[0]) || b.length - a.length);
       if (words.length >= 3) names.add(words.map(w => w[0]).join(''));
+      // "thelastofus" for The Last of Us Part II.
+      if (/^the /i.test(t)) runs.filter(run => run[0] === words[0]).forEach(run => names.add(`the${run.join('')}`));
       runs.forEach(run => spellings(run).forEach(n => names.add(n)));
     });
     ownNames(title).forEach(n => names.delete(n));
@@ -132,18 +139,22 @@ const CharacterSearch = (() => {
 
   // The wiki's page about this game. Remakes and paired releases can share one:
   // "Pokémon Red Version and Pokémon Blue Version".
-  function findGamePage(titles, title) {
+  // Of several with the same name, year picks the right one: "Resident Evil 4
+  // (2005 game)" and "(2023 game)".
+  function findGamePage(titles, title, year) {
     const same = t => titles.filter(p => normalize(displayName(p)) === normalize(t));
     // Not "Star Wars: Knights of the Old Republic (comic series)".
     const otherMedia = /\([^)]*\b(comics?|series|films?|movie|novel|books?|manga|anime|show|soundtrack|album|song|episode|character)\b[^)]*\)$/i;
-    const best = pages => pages.find(p => /\(.*game\)$/i.test(p)) ||
+    const best = pages => (year && pages.find(p => new RegExp(`\\(.*\\b${year}\\b.*\\)$`).test(p))) ||
+      pages.find(p => /\((video )?game\)$/i.test(p)) ||
+      pages.find(p => p === displayName(p)) ||
       pages.find(p => !otherMedia.test(p)) || pages[0];
     return best(same(title)) ||
       titles.find(p => / and /.test(p) && ` ${normalize(p)} `.includes(` ${normalize(title)} `)) || null;
   }
 
   // Look at one wiki. Returns null if it has nothing on this game.
-  async function inspectWiki(wiki, title, trusted) {
+  async function inspectWiki(wiki, { title, release_year: year }, trusted) {
     const data = await wikiApi(wiki, { list: 'search', srsearch: title, srlimit: '20', srprop: '',
                                        meta: 'siteinfo', siprop: 'general|statistics' });
     const titles = data.query.search.map(s => s.title);
@@ -153,17 +164,19 @@ const CharacterSearch = (() => {
     const own  = ownNames(title);
     const full = ownNames(title, [title]).includes(name) || about === normalize(title);
 
-    let gamePage = findGamePage(titles, title);
+    let gamePage = findGamePage(titles, title, year);
     // "Disco Elysium: The Final Cut" is on the Disco Elysium page.
-    if (!gamePage && own.includes(name)) gamePage = findGamePage(titles, baseTitle(title));
+    if (!gamePage && own.includes(name)) gamePage = findGamePage(titles, baseTitle(title), year);
     if (!gamePage && about !== normalize(title) && !trusted) return null;
 
+    const olderYear = p => normalize(displayName(p)) === normalize(title) && (/\b(19|20)\d\d\b/.exec(p) || [])[0] < year;
     const sequel = new RegExp(`^${normalize(title)} ${NUMERAL}$`);
     const hasSequel = titles.some(t => sequel.test(normalize(displayName(t))));
     return {
       wiki, sitename, gamePage,
       articles: data.query.statistics.articles,
       dedicated: full,
+      remake: titles.some(olderYear),  // shares its title with an older game
       // Covers more than this game, so characters must be tied to the game.
       scoped: !!gamePage && !(full && !hasSequel),
     };
@@ -171,9 +184,9 @@ const CharacterSearch = (() => {
 
   const FEW_ARTICLES = 50;  // an own wiki this small loses to a bigger series wiki
 
-  async function inspectAll(hosts, title) {
+  async function inspectAll(hosts, game) {
     // A wiki that doesn't exist fails the request, which just means "no".
-    const found = await Promise.all(hosts.map(h => inspectWiki(h, title).catch(() => null)));
+    const found = await Promise.all(hosts.map(h => inspectWiki(h, game).catch(() => null)));
     return found.filter(Boolean);
   }
 
@@ -184,11 +197,11 @@ const CharacterSearch = (() => {
   async function findSeriesWikis(game) {
     const known  = await wikidataWikis(gameSlug(game)).catch(() => []);
     const series = seriesNames(game.title).map(n => `${n}.fandom.com`);
-    return inspectAll([...new Set([...known, ...series])], game.title);
+    return inspectAll([...new Set([...known, ...series])], game);
   }
 
   async function findWiki(game) {
-    const own = await inspectAll(ownNames(game.title).flatMap(n => [`${n}.fandom.com`, `${n}.wiki.gg`]), game.title);
+    const own = await inspectAll(ownNames(game.title).flatMap(n => [`${n}.fandom.com`, `${n}.wiki.gg`]), game);
     const winner = best(own);
     if (winner && isBigEnough(winner)) return winner;
     return best([...own, ...await findSeriesWikis(game)]);
@@ -211,10 +224,10 @@ const CharacterSearch = (() => {
 
   async function wikiFor(game) {
     const slug = gameSlug(game);
-    if (chosenWikis[slug]) return inspectWiki(chosenWikis[slug], game.title, true);
+    if (chosenWikis[slug]) return inspectWiki(chosenWikis[slug], game, true);
     const known = remembered()[slug];
     if (known && Date.now() - known.at < REMEMBER_MS) {
-      const info = await inspectWiki(known.wiki, game.title);
+      const info = await inspectWiki(known.wiki, game);
       if (info) return info;
     }
     const info = await findWiki(game);
@@ -224,16 +237,18 @@ const CharacterSearch = (() => {
 
   // ── 2. The game's character list ────────────────────
   const CHARACTER_WORDS = /\b(characters?|npcs?|villagers|protagonists|antagonists|party members|companions)\b/;
-  const NOT_A_LIST = /\b(images?|files?|art|artwork|galler(y|ies)|gameplay|appearances|models?|portraits?|icons?|sprites?|stubs?|templates?|quotes|dialogue|voices?|actors|listings|by|unseen|unnamed|non canon|abilities)\b/;
+  const NOT_A_LIST = /\b(images?|files?|art|artwork|galler(y|ies)|gameplay|appearances|models?|portraits?|icons?|sprites?|stubs?|templates?|quotes|dialogue|voices?|actors|listings|by|unseen|unnamed|mentioned|cut|missing|non canon|abilities)\b/;
   const GENERIC_WORDS = /\b(main|major|minor|playable|supporting|recurring|secondary|in|of|from|the|and|list)\b/g;
 
   // 0 = lists this game's characters, 1 = lists the whole wiki's, -1 = neither.
-  function categoryTier(category, title) {
+  function categoryTier(category, title, { names, others }) {
     const name = normalize(category);
     if (!CHARACTER_WORDS.test(name) || NOT_A_LIST.test(name)) return -1;
     const about = strip(name.replace(CHARACTER_WORDS, ' '));
     if (!about) return 1;
-    return isGame(about, title) ? 0 : -1;
+    // "Fallout: New Vegas human characters"
+    return isGame(about, title) ||
+      (CharacterVersions.namesGame(category, names) && !CharacterVersions.namesOther(category, others)) ? 0 : -1;
   }
 
   const strip = s => normalize(s).replace(GENERIC_WORDS, ' ').replace(/\s+/g, ' ').trim();
@@ -264,15 +279,15 @@ const CharacterSearch = (() => {
 
   // roster: Map of page title -> tier (lower is a better fit for this game). Any failed
   // request fails the whole list, so a partial one is never kept.
-  async function loadRoster(wiki, title) {
+  async function loadRoster(wiki, title, versions) {
     const found = await Promise.all([`characters ${title}`, 'characters', 'npcs'].map(q =>
       wikiApi(wiki, { list: 'search', srnamespace: '14', srlimit: '30', srsearch: q })));
-    const names = found.flatMap(d => d.query.search.map(s => s.title.replace(/^[^:]+:/, '')));
-    const cats = [...new Set(names)]
-      .map(name => ({ name, tier: categoryTier(name, title) }))
+    const categories = found.flatMap(d => d.query.search.map(s => s.title.replace(/^[^:]+:/, '')));
+    const cats = [...new Set(categories)]
+      .map(name => ({ name, tier: categoryTier(name, title, versions) }))
       .filter(c => c.tier >= 0)
       .sort((a, b) => a.tier - b.tier)
-      .slice(0, 6);
+      .slice(0, 8);
 
     const roster = new Map();
     const add = (pages, tier) => pages.forEach(p => {
@@ -307,18 +322,38 @@ const CharacterSearch = (() => {
     return { links, gameTitles };
   }
 
+  // Titles of the wiki's other games, from the category its game page is in.
+  async function loadOtherGames(wiki, page) {
+    const data = await wikiApi(wiki, { titles: page, prop: 'categories', cllimit: '500', clshow: '!hidden' });
+    const cats = (data.query.pages[0].categories || []).map(c => c.title.replace(/^[^:]+:/, ''));
+    const rank = c => { const n = normalize(c); return n === 'games' || n === 'video games' ? 0
+      : /^(games in|canonical|main|original|spin off|mainline)\b/.test(n) || /\b(series|canon) games$/.test(n) ? 1 : -1; };
+    const lists = cats.filter(c => rank(c) >= 0).sort((a, b) => rank(a) - rank(b)).slice(0, 2);
+    return (await Promise.all(lists.map(c => categoryMembers(wiki, c)))).flatMap(l => l.pages).map(displayName);
+  }
+
+  const OWN_LIST_SIZE = 10;  // characters on a list for just this game that make it trustworthy
+
   const sources  = new Map();  // key -> Promise of the loaded wiki, or null
   const notFound = new Set();  // keys that came up null
 
-  function loadSource(key, title, find) {
+  function loadSource(key, game, find) {
     if (!sources.has(key)) {
       const loading = (async () => {
         const info = await find();
         if (!info) { notFound.add(key); return null; }
-        const [roster, linked] = await Promise.all([
-          loadRoster(info.wiki, title),
-          info.scoped ? loadLinks(info.wiki, info.gamePage) : { links: new Set(), gameTitles: [] }]);
-        return { ...info, ...linked, roster, pages: new Map(),
+        const about = { year: game.release_year, remake: info.remake };
+        const [linked, otherGames] = info.scoped ? await Promise.all([
+          loadLinks(info.wiki, info.gamePage),
+          loadOtherGames(info.wiki, info.gamePage).catch(() => []),
+        ]) : [{ links: new Set(), gameTitles: [] }, []];
+        const versions = {
+          names:  CharacterVersions.describeGame(game.title, { ...about, aliases: linked.gameTitles, otherGames }),
+          others: CharacterVersions.describeOthers(game.title, otherGames),
+        };
+        const roster = await loadRoster(info.wiki, game.title, versions);
+        return { ...info, ...linked, ...versions, roster, pages: new Map(), pictures: new Map(),
+                 hasOwnList: [...roster.values()].filter(tier => tier === 0).length >= OWN_LIST_SIZE,
                  source: { name: info.sitename, url: `https://${info.wiki}/` } };
       })();
       loading.catch(() => sources.delete(key));  // retry after a network failure
@@ -327,11 +362,11 @@ const CharacterSearch = (() => {
     return sources.get(key);
   }
 
-  const mainSource = game => loadSource(gameSlug(game), game.title, () => wikiFor(game));
+  const mainSource = game => loadSource(gameSlug(game), game, () => wikiFor(game));
 
   // A game's own wiki can be thin while its series has a rich one, like Pokopia
   // and Pokémon. Only loaded when the first wiki has no match.
-  const seriesSource = (game, main) => loadSource(`${gameSlug(game)} series`, game.title, async () =>
+  const seriesSource = (game, main) => loadSource(`${gameSlug(game)} series`, game, async () =>
     best((await findSeriesWikis(game)).filter(w => w.wiki !== main.wiki && w.scoped)));
 
   // ── 3. Matching what's typed ────────────────────────
@@ -340,6 +375,8 @@ const CharacterSearch = (() => {
 
   // Does any word of the name start with the query?
   const matches = (title, query) => (' ' + normalize(displayName(title))).includes(' ' + query);
+
+  const sharesWord = (a, b) => normalize(displayName(b)).split(' ').some(w => w.length > 3 && ` ${normalize(a)} `.includes(` ${w} `));
 
   // Titles outside the character categories: the wiki's own search (any word of
   // the title) and its page index (start of the title, including redirects such
@@ -382,7 +419,7 @@ const CharacterSearch = (() => {
     for (let i = 0; i < 4 && cont; i++) {
       const data = await wikiApi(src.wiki, { titles: titles.join('|'), redirects: '1',
         prop: 'pageimages|info|categories',
-        piprop: 'thumbnail', pithumbsize: String(PICTURE_PX), pilimit: '50', cllimit: '500', clshow: '!hidden',
+        piprop: 'thumbnail|name', pithumbsize: String(PICTURE_PX), pilimit: '50', cllimit: '500', clshow: '!hidden',
         ...cont }, signal);
       const q = data.query || {};
       hasPictures = hasPictures && !/pageimages/.test(JSON.stringify(data.warnings || ''));
@@ -390,6 +427,7 @@ const CharacterSearch = (() => {
       (q.pages || []).filter(p => !p.missing).forEach(p => {
         const page = pages.get(p.title) || { title: p.title, image: '', length: 0, categories: [], linksGame: false };
         if (p.thumbnail) page.image = p.thumbnail.source;
+        if (p.pageimage) page.file = p.pageimage.replace(/_/g, ' ');
         if (p.length) page.length = p.length;
         (p.categories || []).forEach(c => page.categories.push(c.title.replace(/^[^:]+:/, '')));
         pages.set(p.title, page);
@@ -439,24 +477,93 @@ const CharacterSearch = (() => {
   // looks like a character, 3 could be one, -1 is something else.
   function pageTier(page, src, gameTitle, query) {
     const listed = src.roster.get(page.title);
-    if (listed === 0 || page.categories.some(c => categoryTier(c, gameTitle) === 0)) return 0;
+    if (listed === 0 || page.categories.some(c => categoryTier(c, gameTitle, src) === 0)) return 0;
     if (listed === 1) return 1;
     const cats = page.categories.map(normalize);
     if (cats.some(c => LIKELY_CHARACTER.test(c) && !NOT_A_CHARACTER.test(c))) return 2;
     return cats.length && !cats.some(c => NOT_A_CHARACTER.test(c)) && matches(page.title, query) ? 3 : -1;
   }
 
+  // "Hornet (Silksong)", "Bosses in Skyward Sword", "Mass Effect 2"
+  function isAboutGame(text, src, gameTitle) {
+    const inBrackets = /\(([^)]*)\)$/.exec(text);
+    return isGame(strip(text), gameTitle) || (!!inBrackets && isGame(strip(inBrackets[1]), gameTitle)) ||
+      (CharacterVersions.namesGame(text, src.names) && !CharacterVersions.namesOther(text, src.others));
+  }
+
   function isInGame(page, src, gameTitle) {
-    return !src.scoped || page.tier === 0 || page.linksGame ||
-      [page.title, ...page.aliases].some(t => src.links.has(t)) ||
-      page.categories.some(c => isGame(strip(c), gameTitle));
+    if (!src.scoped || page.tier === 0) return true;
+    if (page.title !== displayName(page.title) && isAboutGame(page.title, src, gameTitle)) return true;
+    if (page.tier > 2) return false;
+    return page.categories.some(c => isAboutGame(c, src, gameTitle)) || isLinked(page, src);
+  }
+
+  // A page can mention a game the character isn't in, so links don't count when
+  // the wiki lists this game's characters.
+  // Pages that aren't filed as characters, like most Pokémon, aren't on such lists.
+  const isLinked = (page, src) => (!src.hasOwnList || page.tier > 2) &&
+    (page.linksGame || [page.title, ...page.aliases].some(t => src.links.has(t)));
+
+  // ── 4. Pictures from this game ──────────────────────
+  const PICTURE_PAGES = 8;  // pages read at a time; long ones are 150 KB each
+
+  function addGamePictures(src, results) {
+    for (let i = 0; i < results.length; i += PICTURE_PAGES) {
+      const group = results.slice(i, i + PICTURE_PAGES);
+      // Later groups are only read if the user picks from them.
+      let loading = null;
+      const load = () => loading || (loading = findGamePictures(src, group).catch(() => {}));
+      if (i === 0) load();
+      group.forEach(r => { r.gameImage = () => load().then(() => src.pictures.get(r.page) || ''); });
+    }
+  }
+
+  async function findGamePictures(src, results) {
+    const unseen = results.filter(r => !src.pictures.has(r.page));
+    if (!unseen.length) return;
+    const data = await wikiApi(src.wiki, { titles: unseen.map(r => r.page).join('|'),
+                                           prop: 'revisions', rvprop: 'content', rvslots: 'main' });
+    const candidates = new Map();  // page title -> [{ file, score }]
+    data.query.pages.forEach(p => {
+      const text = p.revisions && p.revisions[0].slots.main.content;
+      const r = unseen.find(u => u.page === p.title);
+      if (text && r) {
+        candidates.set(p.title, CharacterVersions.picturesFromGame(
+          { text, name: r.name, main: r.file, categories: r.categories }, src.names, src.others).slice(0, 5));
+      }
+    });
+    const files = [...new Set([...candidates.values()].flat().map(c => `File:${c.file}`))];
+    const details = files.length ? await lookUpFiles(src.wiki, files) : new Map();
+    unseen.forEach(r => {
+      const best = CharacterVersions.bestPicture((candidates.get(r.page) || [])
+        .filter(c => details.has(`File:${c.file}`)).map(c => ({ ...c, ...details.get(`File:${c.file}`) })));
+      src.pictures.set(r.page, best ? best.url : '');
+    });
+  }
+
+  // -> Map of file title -> { url, width, height }
+  async function lookUpFiles(wiki, files) {
+    const info = await wikiApi(wiki, { titles: files.slice(0, 50).join('|'), prop: 'imageinfo', redirects: '1',
+                                       iiprop: 'url|size', iiurlwidth: String(PICTURE_PX) });
+    const from = new Map([...(info.query.normalized || []), ...(info.query.redirects || [])].map(n => [n.from, n.to]));
+    const found = new Map((info.query.pages || []).filter(p => p.imageinfo).map(p => [p.title, p.imageinfo[0]]));
+    const details = new Map();
+    files.forEach(f => {
+      let title = f;
+      for (let i = 0; i < 3 && from.has(title); i++) title = from.get(title);
+      const file = found.get(title);
+      if (file) details.set(f, { url: file.thumburl || file.url, width: file.width, height: file.height });
+    });
+    return details;
   }
 
   const ENOUGH_RESULTS = 8;    // matches that make a further wiki search unnecessary
   const MAX_LOOKUPS    = 100;  // titles looked up per step, 50 per request
 
-  // -> { results, others: [{ name, image }], source: { name, url } | null }
-  // others: matches from the same wiki that aren't tied to this game.
+  // -> { results, others: [{ name, image, gameImage }], source: { name, url } | null }
+  // image: the page's main picture. gameImage(): on a wiki that covers several games,
+  // resolves to the best picture from this one ('' if the page has none).
+  // others: matches from other games, only when nothing in this game matches.
   async function search(game, text, signal) {
     const query = normalize(text);
     const main = await mainSource(game);
@@ -484,6 +591,13 @@ const CharacterSearch = (() => {
       pages = pages.concat((await lookUp(more)).filter(p => !seen.has(p.title)));
     }
 
+    // Some characters aren't filed as one: HK-47 is only under droids. They could
+    // be anything, so only when nothing else matches or the full name is typed.
+    const none = !pages.some(p => p.inGame);
+    pages.forEach(p => {
+      if (none || normalize(displayName(p.title)) === query) p.inGame = p.inGame || isLinked(p, src);
+    });
+
     // Within a tier, longer articles come first: that puts "Garrus Vakarian"
     // above a one-line NPC. Only the best page is kept for each name.
     const pick = (list, skip) => {
@@ -491,13 +605,23 @@ const CharacterSearch = (() => {
       list.sort((a, b) => a.tier - b.tier || b.length - a.length).forEach(p => {
         // Found by a nickname: "Scorch" redirects to "RC-1262".
         const title = matches(p.title, query) ? p.title : p.aliases.find(a => matches(a, query)) || p.title;
-        const name = displayName(title);
-        if (!results.has(name) && !skip.has(name)) results.set(name, { name, image: p.image });
+        // "Ganon's Puppet Zelda" is Zelda in one game only.
+        if (src.scoped && title !== p.title && sharesWord(title, p.title)) return;
+        const name = displayName(title).replace(/\/remake$/i, '');
+        if (!results.has(name) && !skip.has(name)) results.set(name, { name, image: p.image, page: p.title, file: p.file, categories: p.categories });
       });
       return [...results.values()].slice(0, MAX_RESULTS);
     };
+    // "Leon Scott Kennedy/remake" repeats "Leon Scott Kennedy": keep the one that fits.
+    const titles = new Set(pages.map(p => p.title));
+    const isRemake = t => /\/remake$/i.test(t);
+    pages = pages.filter(p => p.title.includes('/')
+      ? !titles.has(p.title.split('/')[0]) || (src.remake && isRemake(p.title))
+      : !(src.remake && [...titles].some(t => isRemake(t) && t.startsWith(`${p.title}/`))));
+
     const results = pick(pages.filter(p => p.inGame), new Set());
-    const others = pick(pages.filter(p => !p.inGame), new Set(results.map(r => r.name)));
+    const others = results.length ? [] : pick(pages.filter(p => !p.inGame), new Set());
+    if (src.scoped) addGamePictures(src, results);
     return { results, others, source: src.source };
   }
 
@@ -519,7 +643,7 @@ const CharacterSearch = (() => {
     const m = /^(?:https?:\/\/)?([a-z0-9-]+\.(?:fandom\.com|wiki\.gg))(?:[/?#]|$)/i.exec(link.trim());
     if (!m) throw new Error('Paste a link to a wiki on fandom.com or wiki.gg.');
     const wiki = m[1].toLowerCase();
-    await inspectWiki(wiki, game.title, true).catch(() => { throw new Error('That wiki could not be opened.'); });
+    await inspectWiki(wiki, game, true).catch(() => { throw new Error('That wiki could not be opened.'); });
     const slug = gameSlug(game);
     chosenWikis[slug] = wiki;
     sources.clear();

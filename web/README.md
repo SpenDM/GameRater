@@ -16,7 +16,8 @@ Cloudflare Worker (this repo, deployed from GitHub via Workers Builds)
     rater.html + rater.css    the rater view (tier / list / characters / GOTY), CSS-isolated
     js/rater.js               data-driven rater (ported from the desktop template)
     js/characters.js          Character view: favorite characters per release year
-    js/character-search.js    character names + pictures from Fandom wikis
+    js/character-search.js    character names + pictures from game wikis
+    js/character-versions.js  picks the picture that shows a character in one game
     js/{firebase,auth,store,launcher}.js
 
 Firebase        Auth (Google + email/password) + Firestore (per-user data)
@@ -40,8 +41,9 @@ The Character view looks up names and pictures in the browser, straight from gam
 wikis on Fandom and wiki.gg (public MediaWiki API, no key). There is no list of
 games to maintain. `js/character-search.js` finds each game's wiki by trying names
 from its title and the wikis Wikidata links to it, and only accepts a wiki that has
-a page about that game. On a wiki that covers several games, it lists characters
-tied to the game first and offers the rest behind a button.
+a page about that game. On a wiki that covers several games, it only lists characters
+from the chosen game, and `js/character-versions.js` picks the picture from that game
+by reading file names, captions and headings on the character's page.
 
 If a game finds no wiki, or the wrong one, the user can paste a wiki link in the
 search box. That choice is saved with their characters.
