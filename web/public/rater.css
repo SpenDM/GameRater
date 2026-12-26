@@ -888,6 +888,24 @@
     .char-credit:empty { display: none; }
     .char-credit a { color: inherit; }
 
+    .char-link { background: none; border: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+    .char-link:hover { color: var(--accent); }
+    .char-more {
+      width: 100%;
+      padding: 0.6rem 0.75rem;
+      background: none;
+      border: none;
+      color: var(--text-dim);
+      font: 500 0.8rem 'Inter', sans-serif;
+      text-align: left;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    .char-more:hover, .char-more.active { color: var(--text); }
+    .char-wiki { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+    .char-wiki[hidden] { display: none; }
+    .char-wiki .char-status { width: 100%; }
+
     .char-form { display: grid; grid-template-columns: 112px 1fr; gap: 1rem; overflow-y: auto; }
     .char-form-picture { display: flex; flex-direction: column; gap: 0.5rem; }
     .char-form-fields label { font-size: 0.75rem; color: var(--text-dim); }

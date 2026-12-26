@@ -17,7 +17,6 @@ Cloudflare Worker (this repo, deployed from GitHub via Workers Builds)
     js/rater.js               data-driven rater (ported from the desktop template)
     js/characters.js          Character view: favorite characters per release year
     js/character-search.js    character names + pictures from Fandom wikis
-    js/character-wikis.js     which wiki covers which game or series
     js/{firebase,auth,store,launcher}.js
 
 Firebase        Auth (Google + email/password) + Firestore (per-user data)
@@ -29,21 +28,26 @@ Data model (Firestore):
 users/{uid}              { config: {folder_url, master_url}, status: {...} }
 users/{uid}/data/games   { games: [ {title,rating,review,url,year_played,
                                       release_year,cover,categories[]}, ... ] }
-users/{uid}/data/characters        { years: { [year]: [ {id,name,game,image,stored}, ... ] } }
+users/{uid}/data/characters        { years: { [year]: [ {id,name,game,image,stored}, ... ] },
+                                     wikis: { [game slug]: <wiki host picked by the user> } }
 users/{uid}/characterPictures/{id} { data: <resized JPEG data URL> }
 ```
 Security rules (`../firestore.rules`) restrict each user to their own `users/{uid}` subtree.
 
 ## Character search
 
-The Character view looks up names and pictures in the browser, straight from the
-game's Fandom wiki (public MediaWiki API, no key). The wiki comes from
-`js/character-wikis.js`; games not listed there are looked up on Wikidata by
-their IGDB slug, then by guessing the wiki's name from the title. If a game finds
-no wiki, or the wrong one, add a line to `character-wikis.js`.
+The Character view looks up names and pictures in the browser, straight from game
+wikis on Fandom and wiki.gg (public MediaWiki API, no key). There is no list of
+games to maintain. `js/character-search.js` finds each game's wiki by trying names
+from its title and the wikis Wikidata links to it, and only accepts a wiki that has
+a page about that game. On a wiki that covers several games, it lists characters
+tied to the game first and offers the rest behind a button.
+
+If a game finds no wiki, or the wrong one, the user can paste a wiki link in the
+search box. That choice is saved with their characters.
 
 Chosen pictures are resized and copied to the user's own Firestore data, so they
-keep working if the wiki changes. Text on Fandom is generally CC BY-SA; pictures
+keep working if the wiki changes. Text on these wikis is generally CC BY-SA; pictures
 have their own licenses.
 
 ## One-time external setup

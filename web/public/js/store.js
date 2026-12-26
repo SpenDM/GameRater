@@ -4,7 +4,8 @@
 //   users/{uid}            -> { config: {folder_url, master_url}, status: {...} }
 //   users/{uid}/data/games -> { games: [ {title,rating,review,url,year_played,
 //                                          release_year,cover,categories[]}, ... ] }
-//   users/{uid}/data/characters -> { years: { [year]: [ {id,name,game,image,stored}, ... ] } }
+//   users/{uid}/data/characters -> { years: { [year]: [ {id,name,game,image,stored}, ... ] },
+//                                    wikis: { [game slug]: <wiki host picked by the user> } }
 //   users/{uid}/characterPictures/{id} -> { data: <small JPEG data URL> }
 import { db } from './firebase.js';
 import {
@@ -60,12 +61,18 @@ const pictureDoc    = (uid, id) => doc(db, 'users', uid, 'characterPictures', id
 
 export async function loadCharacters(uid) {
   const snap = await getDoc(charactersDoc(uid));
-  return (snap.exists() && snap.data().years) || {};
+  const data = (snap.exists() && snap.data()) || {};
+  return { years: data.years || {}, wikis: data.wikis || {} };
 }
 
 // Merging replaces only this year's list and leaves the other years alone.
 export async function saveCharacterYear(uid, year, list) {
   await setDoc(charactersDoc(uid), { years: { [year]: list }, updatedAt: Date.now() }, { merge: true });
+}
+
+// The wiki the user picked for a game: { [game slug]: host name }.
+export async function saveCharacterWiki(uid, slug, wiki) {
+  await setDoc(charactersDoc(uid), { wikis: { [slug]: wiki } }, { merge: true });
 }
 
 export async function loadCharacterPicture(uid, id) {
