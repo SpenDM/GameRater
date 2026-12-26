@@ -115,8 +115,9 @@ const CharacterSearch = (() => {
     .map(c => c.mainsnak.datavalue && c.mainsnak.datavalue.value).filter(Boolean);
 
   // Wikidata also links to wikis about every game, or every game on a console.
-  // Their characters come from everywhere, so they're never used.
-  const GENERAL_WIKIS = /^(gamicus|video-?games?|gaming|games|nintendo|playstation|xbox|sega|n64|snes|nes|wii|gamecube|logos|steam)(-.*)?$/;
+  // Their characters come from everywhere, so they're never used. This only saves
+  // requests: findWiki also turns down wikis it doesn't know that look like this.
+  const GENERAL_WIKIS = /^(gamicus|video-?games?|gaming|games|nintendo|playstation|xbox|sega|n64|snes|nes|wii-?u?|gamecube|logos|steam|tropedia|allthetropes)(-.*)?$/;
 
   // Fandom wikis that Wikidata links to the game (found by its IGDB slug, which
   // Backloggd URLs use), its series or its franchise.
@@ -153,6 +154,8 @@ const CharacterSearch = (() => {
       titles.find(p => / and /.test(p) && ` ${normalize(p)} `.includes(` ${normalize(title)} `)) || null;
   }
 
+  const WIKI_HOST = /^[a-z0-9-]+\.(fandom\.com|wiki\.gg)$/;
+
   // Look at one wiki. Returns null if it has nothing on this game.
   async function inspectWiki(wiki, { title, release_year: year }, trusted) {
     const data = await wikiApi(wiki, { list: 'search', srsearch: title, srlimit: '20', srprop: '',
@@ -160,6 +163,9 @@ const CharacterSearch = (() => {
     const titles = data.query.search.map(s => s.title);
     const sitename = data.query.general.sitename;
     const about = normalize(sitename).replace(/\b(wiki|official|database)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    // "legendofzelda.fandom.com" redirects to "zelda.fandom.com".
+    const host = data.query.general.servername;
+    if (host && WIKI_HOST.test(host)) wiki = host;
     const name = wiki.split('.')[0];
     const own  = ownNames(title);
     const full = ownNames(title, [title]).includes(name) || about === normalize(title);
@@ -176,6 +182,7 @@ const CharacterSearch = (() => {
       wiki, sitename, gamePage,
       articles: data.query.statistics.articles,
       dedicated: full,
+      named: own.includes(name) || seriesNames(title).includes(name),
       remake: titles.some(olderYear),  // shares its title with an older game
       // Covers more than this game, so characters must be tied to the game.
       scoped: !!gamePage && !(full && !hasSequel),
@@ -187,30 +194,50 @@ const CharacterSearch = (() => {
   async function inspectAll(hosts, game) {
     // A wiki that doesn't exist fails the request, which just means "no".
     const found = await Promise.all(hosts.map(h => inspectWiki(h, game).catch(() => null)));
-    return found.filter(Boolean);
+    // Several names can lead to the same wiki.
+    return found.filter((w, i) => w && found.findIndex(x => x && x.wiki === w.wiki) === i);
   }
 
   const isBigEnough = w => w.dedicated && w.articles >= FEW_ARTICLES;
   const best = wikis => wikis.sort((a, b) =>
     isBigEnough(b) - isBigEnough(a) || b.articles - a.articles)[0] || null;
 
-  async function findSeriesWikis(game) {
-    const known  = await wikidataWikis(gameSlug(game)).catch(() => []);
-    const series = seriesNames(game.title).map(n => `${n}.fandom.com`);
-    return inspectAll([...new Set([...known, ...series])], game);
+  // Does the wiki sort its pages by this game? Wikis about everything, like
+  // Tropedia, have a page on every game but no categories for each.
+  async function coversGame(wiki, title) {
+    const data  = await wikiApi(wiki, { list: 'search', srnamespace: '14', srlimit: '20', srprop: '',
+                                        srsearch: `characters ${title}` });
+    const names = CharacterVersions.describeGame(title);
+    return data.query.search.filter(c => {
+      const name = c.title.replace(/^[^:]+:/, '');
+      return isGame(strip(name), title) || CharacterVersions.namesGame(name, names);
+    }).length >= 2;
+  }
+
+  // Wikis named after the series come first. The ones Wikidata links to can be
+  // about anything, so they're a last resort and have to cover the game properly.
+  async function findSeriesWiki(game, skip) {
+    const usable = w => w.wiki !== skip && (!skip || w.scoped);
+    const named = (await inspectAll(seriesNames(game.title).map(n => `${n}.fandom.com`), game))
+      .filter(w => w.named && usable(w));
+    if (named.some(w => w.articles >= FEW_ARTICLES)) return best(named);
+    const linked = (await inspectAll(await wikidataWikis(gameSlug(game)).catch(() => []), game)).filter(usable);
+    const covers = await Promise.all(linked.map(w => w.named || coversGame(w.wiki, game.title).catch(() => false)));
+    return best([...named, ...linked.filter((w, i) => covers[i])]);
   }
 
   async function findWiki(game) {
     const own = await inspectAll(ownNames(game.title).flatMap(n => [`${n}.fandom.com`, `${n}.wiki.gg`]), game);
     const winner = best(own);
     if (winner && isBigEnough(winner)) return winner;
-    return best([...own, ...await findSeriesWikis(game)]);
+    const series = await findSeriesWiki(game);
+    return best([...own, series].filter(Boolean));
   }
 
   // Wikis found earlier, so a game is only searched for once a month. Games with
   // no wiki aren't kept: a new game may get one any day.
   const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
-  const STORAGE_KEY = 'characterWikis';
+  const STORAGE_KEY = 'characterWikis.v2';  // v1 could hold wikis about everything
 
   function remembered() {
     try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch (e) { return {}; }
@@ -353,6 +380,7 @@ const CharacterSearch = (() => {
         };
         const roster = await loadRoster(info.wiki, game.title, versions);
         return { ...info, ...linked, ...versions, roster, pages: new Map(), pictures: new Map(),
+                 gameNames: new Set(otherGames.map(normalize)),
                  hasOwnList: [...roster.values()].filter(tier => tier === 0).length >= OWN_LIST_SIZE,
                  source: { name: info.sitename, url: `https://${info.wiki}/` } };
       })();
@@ -366,11 +394,11 @@ const CharacterSearch = (() => {
 
   // A game's own wiki can be thin while its series has a rich one, like Pokopia
   // and Pokémon. Only loaded when the first wiki has no match.
-  const seriesSource = (game, main) => loadSource(`${gameSlug(game)} series`, game, async () =>
-    best((await findSeriesWikis(game)).filter(w => w.wiki !== main.wiki && w.scoped)));
+  const seriesSource = (game, main) => loadSource(`${gameSlug(game)} series`, game, () =>
+    findSeriesWiki(game, main.wiki));
 
   // ── 3. Matching what's typed ────────────────────────
-  const NOT_A_CHARACTER = /\b(items?|weapons?|armou?r|equipment|materials|food|locations?|areas|places|levels|music|songs|soundtracks?|achievements|trophies|transcripts?|quotes|dialogue|glitches|missions|quests|tasks|chapters|endings|mechanics|gameplay|games|dlc|staff|personnel|actors|episodes|files|images|galler(y|ies)|disambiguations?|lists?|abilities|skills|vehicles|comics|books|merchandise|series$|companies|developers|attacks|moves|techniques|spells|traps|accessories|armlets|clothing|outfits|costumes|headgear|consumables|notes|themes|posters|events|products|magazines|media)\b/;
+  const NOT_A_CHARACTER = /\b(items?|weapons?|armou?r|equipment|materials|food|locations?|areas|places|levels|music|songs|soundtracks?|achievements|trophies|transcripts?|quotes|dialogue|glitches|missions|quests|tasks|chapters|endings|mechanics|gameplay|games?|dlc|staff|personnel|actors|episodes|files|images|galler(y|ies)|disambiguations?|lists?|abilities|skills|vehicles|comics|books|merchandise|series$|companies|developers|attacks|moves|techniques|spells|traps|accessories|armlets|clothing|outfits|costumes|headgear|consumables|notes|themes|posters|events|products|magazines|media)\b/;
   const LIKELY_CHARACTER = /\b(characters?|npcs?|villagers|bosses|enemies|protagonists?|antagonists?|party members|companions|males?|females?|humans?|people|individuals)\b/;
 
   // Does any word of the name start with the query?
@@ -491,6 +519,14 @@ const CharacterSearch = (() => {
       (CharacterVersions.namesGame(text, src.names) && !CharacterVersions.namesOther(text, src.others));
   }
 
+  // "The Legend of Zelda: The Wind Waker" matches "zelda" but is a game. Not used
+  // for listed characters, since Hades is both.
+  function isGamePage(title, src, gameTitle) {
+    const name = normalize(displayName(title)), base = normalize(baseTitle(gameTitle));
+    return title === src.gamePage || src.gameNames.has(name) || name === base ||
+      (/[:\u2013\u2014]| - /.test(title) && normalize(title.split(/:|\u2013|\u2014| - /)[0]) === base);
+  }
+
   function isInGame(page, src, gameTitle) {
     if (!src.scoped || page.tier === 0) return true;
     if (page.title !== displayName(page.title) && isAboutGame(page.title, src, gameTitle)) return true;
@@ -578,7 +614,7 @@ const CharacterSearch = (() => {
   async function searchWiki(src, game, text, query, signal) {
     const lookUp = async titles => (await lookUpPages(src, titles.slice(0, MAX_LOOKUPS), signal))
       .map(p => ({ ...p, tier: pageTier(p, src, game.title, query) }))
-      .filter(p => p.tier >= 0)
+      .filter(p => p.tier >= 0 && (p.tier <= 1 || !isGamePage(p.title, src, game.title)))
       .map(p => ({ ...p, inGame: isInGame(p, src, game.title) }));
 
     const fit = t => src.roster.get(t) === 0 ? 0 : src.links.has(t) ? 1 : 2;
