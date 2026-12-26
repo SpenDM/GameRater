@@ -340,6 +340,8 @@ function addCharacter(fields, position, dataUrl) {
 
 const SEARCH_DEBOUNCE_MS = 300;
 
+const FIRST_ROWS = 8;  // rows whose pictures are matched to the game right away
+
 function openCharacterSearch(game, position) {
   const body = openCharacterDialog(`Add a character from ${game.title}`);
   body.innerHTML = `
@@ -362,7 +364,7 @@ function openCharacterSearch(game, position) {
   const status  = body.querySelector('.char-status');
   const credit  = body.querySelector('.char-credit');
 
-  let timer = null, request = null, highlighted = -1;
+  let timer = null, request = null, highlighted = -1, choosing = false;
 
   function highlight(i) {
     const rows = [...results.children];
@@ -372,18 +374,26 @@ function openCharacterSearch(game, position) {
   }
 
   function addRows(list) {
-    list.forEach(r => {
+    list.forEach((r, n) => {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'char-result';
       row.setAttribute('role', 'option');
       const pic = buildPicture(r.name);
-      fillPicture(pic, r.image, r.name);
+      // The main picture may be from another game, so wait for the right one.
+      if (r.gameImage && n < FIRST_ROWS) r.gameImage().then(src => fillPicture(pic, src || r.image, r.name));
+      else fillPicture(pic, r.image, r.name);
       const label = document.createElement('span');
       label.textContent = r.name;
       row.append(pic, label);
-      row.addEventListener('click', () =>
-        addCharacter({ name: r.name, game: game.title, image: r.image }, position));
+      row.addEventListener('click', async () => {
+        if (choosing) return;
+        choosing = true;
+        row.classList.add('active');
+        const image = (r.gameImage && await r.gameImage()) || r.image;
+        // Closed while the picture was loading.
+        if (row.isConnected) addCharacter({ name: r.name, game: game.title, image }, position);
+      });
       results.appendChild(row);
     });
   }
@@ -396,7 +406,7 @@ function openCharacterSearch(game, position) {
       const more = document.createElement('button');
       more.type = 'button';
       more.className = 'char-more';
-      more.textContent = `Show ${found.others.length} more from ${found.source.name}`;
+      more.textContent = `Show ${found.others.length} from other games on ${found.source.name}`;
       more.addEventListener('click', () => { more.remove(); status.textContent = ''; addRows(found.others); });
       results.appendChild(more);
     }
