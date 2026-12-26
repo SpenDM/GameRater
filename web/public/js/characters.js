@@ -22,6 +22,7 @@ document.addEventListener('dragover', e => { if (charDrag) startAutoScroll(e.cli
 function initCharacters(store) {
   if (store && store === characterStore) return;
   characterStore = store || null;
+  CharacterSearch.setChosenWikis((store && store.wikis) || {});
   characterLoadError = !!(store && store.loadError);
   characterPictures.clear();
   dirtyCharacterYears.clear();
@@ -349,7 +350,13 @@ function openCharacterSearch(game, position) {
       <div class="char-status" aria-live="polite"></div>
       <button type="button" class="char-add-btn">Add Character</button>
     </div>
-    <div class="char-credit"></div>`;
+    <div class="char-credit"></div>
+    <form class="char-wiki" hidden>
+      <input type="text" class="char-input" inputmode="url" autocomplete="off" spellcheck="false"
+             placeholder="Link to a wiki on fandom.com or wiki.gg" aria-label="Wiki link" />
+      <button type="submit" class="char-btn">Use this wiki</button>
+      <div class="char-status" aria-live="polite"></div>
+    </form>`;
   const input   = body.querySelector('.char-input');
   const results = body.querySelector('.char-results');
   const status  = body.querySelector('.char-status');
@@ -364,10 +371,8 @@ function openCharacterSearch(game, position) {
     if (rows[highlighted]) rows[highlighted].scrollIntoView({ block: 'nearest' });
   }
 
-  function show(found) {
-    results.innerHTML = '';
-    highlighted = -1;
-    found.results.forEach(r => {
+  function addRows(list) {
+    list.forEach(r => {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'char-result';
@@ -381,13 +386,53 @@ function openCharacterSearch(game, position) {
         addCharacter({ name: r.name, game: game.title, image: r.image }, position));
       results.appendChild(row);
     });
-    credit.innerHTML = found.source
-      ? `Names and pictures from <a href="${escapeHtml(found.source.url)}" target="_blank" rel="noopener">${escapeHtml(found.source.name)}</a>`
-      : '';
-    status.textContent = found.results.length ? ''
-      : found.source ? 'No matches. You can still add this character yourself.'
-      : 'No character list found for this game. You can still add the character yourself.';
   }
+
+  function show(found) {
+    results.innerHTML = '';
+    highlighted = -1;
+    addRows(found.results);
+    if (found.others.length) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'char-more';
+      more.textContent = `Show ${found.others.length} more from ${found.source.name}`;
+      more.addEventListener('click', () => { more.remove(); status.textContent = ''; addRows(found.others); });
+      results.appendChild(more);
+    }
+    showCredit(found.source);
+    status.textContent = found.results.length ? ''
+      : found.source ? 'No matches in this game. You can still add this character yourself.'
+      : 'No wiki found for this game. You can still add the character yourself.';
+  }
+
+  function showCredit(source) {
+    credit.innerHTML = (source
+      ? `Names and pictures from <a href="${escapeHtml(source.url)}" target="_blank" rel="noopener">${escapeHtml(source.name)}</a>. `
+      : '') + `<button type="button" class="char-link">${source ? 'Wrong wiki?' : 'Choose a wiki'}</button>`;
+    credit.querySelector('.char-link').addEventListener('click', () => {
+      wikiForm.hidden = !wikiForm.hidden;
+      if (!wikiForm.hidden) wikiForm.querySelector('.char-input').focus();
+    });
+  }
+
+  // For the rare game that's matched to the wrong wiki or none. The choice is
+  // saved with the user's characters.
+  const wikiForm = body.querySelector('.char-wiki');
+  wikiForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const note = wikiForm.querySelector('.char-status');
+    note.textContent = 'Checking…';
+    try {
+      const { slug, wiki } = await CharacterSearch.chooseWiki(game, wikiForm.querySelector('.char-input').value);
+      if (characterStore) characterStore.saveWiki(slug, wiki);
+      note.textContent = '';
+      wikiForm.hidden = true;
+      showCredit({ name: wiki, url: `https://${wiki}/` });
+      run();
+      input.focus();
+    } catch (err) { note.textContent = err.message; }
+  });
 
   async function run() {
     if (request) request.abort();

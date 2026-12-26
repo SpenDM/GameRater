@@ -2,7 +2,7 @@
 // Web port of assets/launcher.html's script (pywebview → Firestore/GitHub Action).
 import { onAuthChanged, loginGoogle, loginEmail, registerEmail, signOut, getIdToken, authErrorMessage } from './auth.js';
 import { loadConfig, saveConfig, loadGames, saveGames, saveSections, watchStatus,
-  loadCharacters, saveCharacterYear, loadCharacterPicture, saveCharacterPicture, deleteCharacterPicture } from './store.js';
+  loadCharacters, saveCharacterYear, saveCharacterWiki, loadCharacterPicture, saveCharacterPicture, deleteCharacterPicture } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -127,8 +127,8 @@ function makeSaveCb() {
 // Persistence hooks for the Character view. One store per sign-in: the rater
 // keeps its in-memory characters when it's re-initialized with the same store.
 async function makeCharacterStore(forUid) {
-  let years = {}, loadError = false;
-  try { years = await loadCharacters(forUid); }
+  let years = {}, wikis = {}, loadError = false;
+  try { ({ years, wikis } = await loadCharacters(forUid)); }
   catch (e) { loadError = true; }  // the view turns read-only rather than overwrite
 
   const saving = async (write) => {
@@ -138,9 +138,11 @@ async function makeCharacterStore(forUid) {
   };
   return {
     years,
+    wikis,
     loadError,
     // JSON round-trip for the same cross-frame reason as in makeSaveCb.
     saveYear: (yr, list) => saving(() => saveCharacterYear(forUid, yr, JSON.parse(JSON.stringify(list)))),
+    saveWiki: (slug, wiki) => saving(() => saveCharacterWiki(forUid, slug, wiki)),
     savePicture: (id, dataUrl) => saving(() => saveCharacterPicture(forUid, id, dataUrl)),
     loadPicture: (id) => loadCharacterPicture(forUid, id).catch(() => ''),
     deletePicture: (id) => deleteCharacterPicture(forUid, id).catch(() => {}),
