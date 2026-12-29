@@ -705,6 +705,10 @@
     }
 
     .goty-candidates-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem 1rem;
       font-family: 'Syne', sans-serif;
       font-weight: 700;
       font-size: 1rem;
@@ -712,6 +716,8 @@
       border-top: 1px solid var(--border);
       padding-top: 1.25rem;
     }
+
+    .candidate-search { flex: 1 1 200px; max-width: 340px; color-scheme: dark; }
 
     .goty-candidates {
       background: transparent;

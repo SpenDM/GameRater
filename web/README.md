@@ -33,6 +33,9 @@ users/{uid}/data/characters        { years: { [year]: [ {id,name,game,image,stor
                                      wikis: { [game slug]: <wiki host picked by the user> } }
 users/{uid}/characterPictures/{id} { data: <resized JPEG data URL> }
 ```
+All Time picks are separate from the yearly ones: awards are saved in `categories` with
+an `all_time_` prefix (`all_time_goty`), and characters under the year `all`.
+
 Security rules (`../firestore.rules`) restrict each user to their own `users/{uid}` subtree.
 
 ## Character search

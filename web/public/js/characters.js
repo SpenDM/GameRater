@@ -1,4 +1,5 @@
-// Character View: an ordered grid of favorite characters per release year.
+// Character View: an ordered grid of favorite characters per release year, plus
+// one for All Time.
 //
 // Loaded after rater.js and shares its globals (state, currentYear, drag and
 // touch helpers). Characters live in their own Firestore document, so saving
@@ -8,7 +9,7 @@
 //   image   remote picture URL from the character search ('' if none)
 //   stored  true when a resized copy of the picture is saved under this id
 
-let CHARACTERS = {};              // { [year]: [character, ...] } in display order
+let CHARACTERS = {};              // { [year or ALL_TIME]: [character, ...] } in display order
 let characterStore = null;        // persistence hooks from the launcher (or null)
 let characterLoadError = false;   // true: saved characters couldn't be read
 const characterPictures = new Map();  // id -> data URL of the stored copy
