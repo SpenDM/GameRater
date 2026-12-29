@@ -50,6 +50,15 @@ function isExcluded(title) {
 const HISTORIC_START_YEAR = 2024;
 const AWARD_ONLY_CUTOFF_YEAR = 1999;
 
+// Selectable alongside the years, but never part of YEARS: no game is stored
+// under it. Only the GOTY and Character views support it.
+const ALL_TIME = 'all';
+function yearLabel(yr) { return yr === ALL_TIME ? 'All Time' : String(yr); }
+
+function inYear(game, yr) {
+  return yr === ALL_TIME || parseInt(game.release_year, 10) === yr;
+}
+
 // ── Runtime data (populated by initRater from the user's games array) ──
 let YEARS = [];
 let GAMES_BY_YEAR = {};
@@ -87,6 +96,7 @@ function deriveData(games) {
     else if (yr <= AWARD_ONLY_CUTOFF_YEAR) YEAR_MODES[yr] = 'goty-award';
     else YEAR_MODES[yr] = 'goty';
   });
+  YEAR_MODES[ALL_TIME] = 'goty';
 
   GAMES_BY_YEAR = {};
   YEARS.forEach(yr => { GAMES_BY_YEAR[yr] = []; });
@@ -178,6 +188,7 @@ function applyViewAvailability() {
 }
 
 function setYear(yr) {
+  if (yr !== currentYear) candidateQuery = '';
   currentYear = yr;
   state = ALL_STATE[yr];
   document.querySelectorAll('.year-tab').forEach(b =>
@@ -732,6 +743,7 @@ let currentFilter = 'all';
 let currentView   = 'tier';
 
 function setView(view) {
+  if (view !== currentView) candidateQuery = '';
   currentView = view;
   document.getElementById('btn-list').classList.toggle('active', view === 'list');
   document.getElementById('btn-tier').classList.toggle('active', view === 'tier');
@@ -816,14 +828,22 @@ function findGameByTitle(title) {
   return allGamesFlat().find(g => g.title === title) || null;
 }
 
+// All Time awards sit next to the yearly ones in a game's categories, under
+// their own names, so a game can hold both independently.
+function storedCategory(key) {
+  return currentYear === ALL_TIME ? 'all_time_' + key : key;
+}
+
+// key is a stored category name (see storedCategory).
 function findCategoryHolder(key, year) {
   return allGamesFlat().find(g =>
-    parseInt(g.release_year, 10) === year && (g.categories || []).includes(key)) || null;
+    inYear(g, year) && (g.categories || []).includes(key)) || null;
 }
 
 function assignCategory(key, title) {
   const game = findGameByTitle(title);
   if (!game) return;
+  key = storedCategory(key);
   const holder = findCategoryHolder(key, currentYear);
   if (holder && holder.title !== game.title) {
     holder.categories = holder.categories.filter(c => c !== key);
@@ -837,6 +857,8 @@ function moveCategory(key, fromCategory, title) {
   if (key === fromCategory) return;
   const game = findGameByTitle(title);
   if (!game) return;
+  key = storedCategory(key);
+  fromCategory = storedCategory(fromCategory);
   game.categories = game.categories.filter(c => c !== fromCategory);
   const holder = findCategoryHolder(key, currentYear);
   if (holder && holder.title !== game.title) {
@@ -850,6 +872,7 @@ function moveCategory(key, fromCategory, title) {
 function removeCategory(key, title) {
   const game = findGameByTitle(title);
   if (!game) return;
+  key = storedCategory(key);
   game.categories = game.categories.filter(c => c !== key);
   markDirty();
   renderGoty();
@@ -868,7 +891,7 @@ function buildGotySlot(cat, large) {
   const artWrap = document.createElement('div');
   artWrap.className = 'goty-slot-art';
 
-  const holder = findCategoryHolder(cat.key, currentYear);
+  const holder = findCategoryHolder(storedCategory(cat.key), currentYear);
 
   const artBox = document.createElement('div');
   artBox.className = 'goty-slot-cover-box';
@@ -935,7 +958,8 @@ function buildGotySlot(cat, large) {
 
   const label = document.createElement('div');
   label.className = 'goty-slot-label';
-  label.textContent = cat.label;
+  label.textContent = cat.key === 'goty' && currentYear === ALL_TIME
+    ? 'Game of All Time' : cat.label;
   slot.appendChild(label);
 
   slot.addEventListener('dragover', e => {
@@ -972,6 +996,7 @@ function buildCandidateCover(game) {
   const coverEl = game.cover
     ? (() => {
         const i = document.createElement('img');
+        i.loading = 'lazy';  // All Time lists every game
         i.src = coverSrc(game.cover);
         i.alt = game.title;
         i.draggable = false;
@@ -1018,35 +1043,76 @@ function buildGotyCandidate(game) {
   return item;
 }
 
-// The list of games released in the current year that sits below the GOTY and
-// Character views. buildItem makes one draggable game.
+// ── Candidate search ──
+// Kept while the view re-renders (e.g. after a drop); cleared when the year or
+// view changes.
+let candidateQuery = '';
+
+// Ignore case, accents and punctuation: "pokemon" finds "Pokémon" and "links"
+// finds "Link's".
+function searchText(str) {
+  return String(str).normalize('NFD').replace(/[\p{M}'’]/gu, '').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+// The list of games released in the current year (or every game, for All Time)
+// that sits below the GOTY and Character views, with a search box to narrow it.
+// buildItem makes one draggable game.
 function buildCandidatesSection(title, buildItem) {
   const section = document.createDocumentFragment();
 
   const heading = document.createElement('div');
   heading.className = 'goty-candidates-heading';
-  heading.textContent = title;
+  const headingText = document.createElement('span');
+  headingText.textContent = title;
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.className = 'char-input candidate-search';
+  search.placeholder = currentYear === ALL_TIME ? 'Search all games' : `Search ${currentYear} games`;
+  search.setAttribute('aria-label', search.placeholder);
+  search.autocomplete = 'off';
+  search.spellcheck = false;
+  search.value = candidateQuery;
+  heading.append(headingText, search);
   section.appendChild(heading);
 
   const candidatesWrap = document.createElement('div');
   candidatesWrap.className = 'goty-candidates tier-covers';
 
   const candidates = allGamesFlat()
-    .filter(g => parseInt(g.release_year, 10) === currentYear)
+    .filter(g => inYear(g, currentYear))
     .sort((a, b) => ALL_RATINGS.indexOf(a.rating) - ALL_RATINGS.indexOf(b.rating));
 
-  if (candidates.length === 0) {
-    const empty = document.createElement('span');
-    empty.className   = 'tier-empty';
-    empty.textContent = 'No games released in ' + currentYear + ' on this list.';
-    candidatesWrap.appendChild(empty);
-  } else {
-    candidates.forEach(game => candidatesWrap.appendChild(buildItem(game)));
-  }
+  const items = candidates.map(game => ({ el: buildItem(game), text: searchText(game.title) }));
+  const empty = document.createElement('span');
+  empty.className = 'tier-empty';
+  candidatesWrap.append(...items.map(i => i.el), empty);
   section.appendChild(candidatesWrap);
 
-  document.getElementById('game-count').textContent =
-    `${candidates.length} candidate${candidates.length !== 1 ? 's' : ''}`;
+  // Every word typed must appear somewhere in the title.
+  function applySearch() {
+    const words = searchText(candidateQuery).split(' ');
+    let shown = 0;
+    items.forEach(({ el, text }) => {
+      el.hidden = !words.every(w => text.includes(w));
+      if (!el.hidden) shown++;
+    });
+    empty.hidden = shown > 0;
+    const released = currentYear === ALL_TIME ? '' : ` released in ${currentYear}`;
+    empty.textContent = items.length === 0
+      ? `No games${released} on this list.`
+      : `No games${released} match “${candidateQuery.trim()}”.`;
+    document.getElementById('game-count').textContent =
+      `${shown} candidate${shown !== 1 ? 's' : ''}`;
+  }
+  search.addEventListener('input', () => {
+    candidateQuery = search.value;
+    applySearch();
+    // The slots can fill the screen, leaving the results just below it.
+    const first = items.find(i => !i.el.hidden);
+    if (first) first.el.scrollIntoView({ block: 'nearest' });
+  });
+  applySearch();
   return section;
 }
 
@@ -1141,7 +1207,7 @@ async function exportImage() {
       useCORS: true,
       logging: false,
     });
-    return { ok: true, dataUrl: canvas.toDataURL('image/png'), view: view, year: String(currentYear) };
+    return { ok: true, dataUrl: canvas.toDataURL('image/png'), view: view, year: yearLabel(currentYear) };
   } catch (e) {
     return { ok: false, error: String(e) };
   } finally {
@@ -1154,7 +1220,9 @@ async function exportImage() {
 // these call the same setYear/setView functions that update everything.
 window.raterBridge = {
   getMeta: () => ({
-    years: YEARS,
+    years: YEARS.length ? [ALL_TIME, ...YEARS] : [],
+    currentYearLabel: yearLabel(currentYear),
+    yearLabel,
     yearModes: YEAR_MODES,
     currentYear: currentYear,
     currentView: currentView,
@@ -1176,6 +1244,7 @@ window.initRater = function(games, saveCb, charStore) {
   const purged = kept.length !== incoming.length;
   deriveData(kept);
   ALL_STATE = {};
+  candidateQuery = '';
   currentYear = YEARS[0] || null;
   if (currentYear === null) {
     // No games yet — clear the views.

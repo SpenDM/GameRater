@@ -333,9 +333,9 @@ mobileMenuBtn.addEventListener('click', () =>
 function syncRaterControls(meta) {
   if (!meta) return;
   $('mobile-bar-summary').textContent =
-    meta.currentYear ? `${meta.currentYear} · ${VIEW_NAMES[meta.currentView] || ''}` : '';
+    meta.currentYear ? `${meta.currentYearLabel} · ${VIEW_NAMES[meta.currentView] || ''}` : '';
   document.querySelectorAll('.year-item').forEach(b =>
-    b.classList.toggle('active', parseInt(b.dataset.year) === meta.currentYear));
+    b.classList.toggle('active', b.dataset.year === String(meta.currentYear)));
   document.querySelectorAll('#view-toggle .view-btn').forEach(b => {
     const v = b.dataset.view;
     b.classList.toggle('active', v === meta.currentView);
@@ -349,7 +349,7 @@ function buildYearList(meta) {
   (meta.years || []).forEach(yr => {
     const btn = document.createElement('button');
     btn.className = 'year-item' + (yr === meta.currentYear ? ' active' : '');
-    btn.textContent = String(yr);
+    btn.textContent = meta.yearLabel(yr);
     btn.dataset.year = yr;
     btn.addEventListener('click', () => {
       const b = raterBridge();

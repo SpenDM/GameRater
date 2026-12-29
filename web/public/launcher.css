@@ -146,6 +146,8 @@
 
     .quit-btn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+    .year-item[data-year="all"] { grid-column: 1 / -1; }
+
     .year-item:hover { border-color: var(--accent); color: var(--text); }
 
     .year-item.active {
